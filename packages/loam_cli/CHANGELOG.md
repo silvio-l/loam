@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.1.17
+## 0.1.18
 
 - **`loam slop --llm` with the opt-in rule `llm-slop`.** Functions and methods
   with a body of six or more lines are judged through cached LLM verdicts in
@@ -117,6 +117,14 @@
   internal design note that is not published; the link is gone, the section
   still names `lib/src/rules/rule_profile.dart` as the one place of the
   mapping.
+- **pub.dev description is a readable sentence again.** It had turned into a
+  keyword list without spaces, which pub.dev refuses (no word may be longer
+  than 64 characters).
+
+## 0.1.17
+
+Tagged but never published: pub.dev refused its package description. Its
+changes ship in 0.1.18.
 
 ## 0.1.16
 

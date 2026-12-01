@@ -174,6 +174,11 @@ check_pub() {
   if [ "$n" -lt 60 ] || [ "$n" -gt 180 ]; then
     note "pubspec description $n Zeichen (pub.dev-Richtwert 60–180): $desc"
   fi
+  # pub.dev lehnt den Upload ab, wenn ein Wort (zwischen Leerzeichen) der
+  # description länger als 64 Zeichen ist ("uses too long phrases"); v0.1.17
+  # scheiterte genau daran mit einer Stichwortliste ohne Leerzeichen.
+  local longword; longword="$(printf '%s' "$desc" | tr ' ' '\n' | awk 'length > 64 { print; exit }')"
+  [ -z "$longword" ] || note "pubspec description: Wort mit ${#longword} Zeichen (pub.dev erlaubt höchstens 64): $longword"
   if printf '%s' "$desc" | perl -ne "exit(1) if /$ANTIVOCAB/"; then :; else note "Anti-Vokabular in pubspec description"; fi
 
   if [ -f "$PKGREADME" ]; then
@@ -521,6 +526,9 @@ check_pubspec_rules() {
   # Check-Funktion gepflegt). Neue Live-Rule → hier einen Eintrag ergänzen. Als
   # case statt assoziativem Array, damit der Check auf bash 3.2 (macOS) läuft.
   # Leerer Rückgabewert = kein Stichwort hinterlegt (Selbst-Erzwingung greift).
+  # Mehrere Rules teilen sich ein Stichwort, wo die description sie als Gruppe
+  # nennt ("dependencies", "slop comments"): pub.dev erlaubt höchstens 180 Zeichen,
+  # eine Liste aller Einzelstichwörter passt nur noch ohne Leerzeichen hinein.
   rule_keyword() {
     case "$1" in
       a11y-form-field-label)          echo "a11y" ;;
@@ -536,16 +544,16 @@ check_pubspec_rules() {
       insecure-random)         echo "random" ;;
       insecure-tls-callback)   echo "tls" ;;
       llm-slop)                echo "llm" ;;
-      dependency-no-constraint) echo "constrain" ;;
-      dependency-git-unpinned) echo "unpinn" ;;
-      dependency-insecure-source) echo "insecur" ;;
-      dependency-overrides-in-published) echo "override" ;;
-      app-lockfile-not-committed) echo "lockfile" ;;
+      dependency-no-constraint) echo "dependenc" ;;
+      dependency-git-unpinned) echo "dependenc" ;;
+      dependency-insecure-source) echo "dependenc" ;;
+      dependency-overrides-in-published) echo "dependenc" ;;
+      app-lockfile-not-committed) echo "dependenc" ;;
       slop-empty-catch)        echo "catch" ;;
-      slop-narrative-comment)  echo "narrat" ;;
+      slop-narrative-comment)  echo "comment" ;;
       slop-unjustified-ignore) echo "ignore" ;;
-      slop-workflow-narration-comment) echo "workfl" ;;
-      slop-placeholder-comment) echo "placehold" ;;
+      slop-workflow-narration-comment) echo "comment" ;;
+      slop-placeholder-comment) echo "comment" ;;
       slop-unimplemented-stub) echo "stub" ;;
       slop-tautological-assertion) echo "assert" ;;
       slop-undisposed-resource) echo "resource" ;;

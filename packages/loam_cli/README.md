@@ -21,7 +21,7 @@ on the Dart `analyzer` package — semantically accurate, project-wide, offline 
 default — behind a baseline/ratchet CI gate that never paints a grown codebase
 red on day one.
 
-> **0.1.17.** Twenty-seven rules are live end to end — `unused-public-exports`,
+> **0.1.18.** Twenty-seven rules are live end to end — `unused-public-exports`,
 > `circular-dependencies`, `architecture-boundaries`, `code-duplicates`, `complexity-hotspots`,
 > `hardcoded-secrets`, `insecure-random`, `insecure-tls-callback`, `dependency-no-constraint`, `dependency-git-unpinned`, `dependency-insecure-source`, `dependency-overrides-in-published`, `app-lockfile-not-committed`, `slop-empty-catch`,
 > `slop-unjustified-ignore`,
@@ -36,7 +36,7 @@ red on day one.
 
 ## What it catches
 
-**Available now (0.1.17) — twenty-seven live rules:** project-wide **unused public API**
+**Available now (0.1.18) — twenty-seven live rules:** project-wide **unused public API**
 (dead exports, classes, methods, getters/setters and fields), **circular
 dependencies** between first-party libraries, **architecture
 boundaries** (imports across a forbidden layer boundary configured in `loam.yaml`), **code duplicates** (AST-normalised
