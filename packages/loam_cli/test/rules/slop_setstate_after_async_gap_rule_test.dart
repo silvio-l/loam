@@ -61,10 +61,25 @@ void main() {
     expect(flagged, [17, 21, 26, 33, 43, 51, 58, 63, 69, 76, 83, 90]);
     expect(findings.map((f) => f.filePath).toSet(), {
       'lib/flagged_setstate.dart',
+      'lib/flagged_callbacks.dart',
       'lib/suppressed_setstate.dart',
     });
     expect(findings.every((f) => f.severity == Severity.warning), isTrue);
-    expect(findings.map((f) => f.fingerprint).toSet(), hasLength(13));
+    expect(findings.map((f) => f.fingerprint).toSet(), hasLength(20));
+  });
+
+  test('reports setState in unguarded deferred callbacks only', () {
+    final flagged = rule
+        .run(loadResult)
+        .where((f) => f.filePath == 'lib/flagged_callbacks.dart')
+        .map((f) => f.line)
+        .toList();
+    // Future.delayed (also after a guard outside the closure), a discarded
+    // Timer and Timer.periodic, a discarded stream subscription (onData and
+    // onDone), a post-frame callback. lib/clean_callbacks.dart (guarded
+    // callbacks, kept timers and subscriptions, tear-offs, nested closures)
+    // stays silent, as the file set above shows.
+    expect(flagged, [17, 25, 30, 35, 40, 44, 49]);
   });
 
   test('fingerprints are stable across runs', () {
@@ -92,8 +107,11 @@ void main() {
           })
             path,
       ];
-      expect(files.toSet(), {'lib/flagged_setstate.dart'});
-      expect(files, hasLength(12));
+      expect(files.toSet(), {
+        'lib/flagged_setstate.dart',
+        'lib/flagged_callbacks.dart',
+      });
+      expect(files, hasLength(19));
     },
   );
 }

@@ -18,7 +18,7 @@ const profileLabels = {
 <Layout
   lang="en"
   title="Rules — loam.dev"
-  description="Every loam.dev rule for Dart/Flutter: twenty live today, one planned. What each rule catches, whether it can block your CI gate, and a flagged vs. clean code example."
+  description="Every loam.dev rule for Dart/Flutter: twenty-seven live today plus the opt-in llm-slop, one planned. What each rule catches, whether it can block your CI gate, and a flagged vs. clean code example."
   path="/rules"
 >
   <span id="status" class="sr-only" role="status" aria-live="polite"></span>
@@ -27,7 +27,7 @@ const profileLabels = {
     <div class="wrap rules-head__grid intro">
       <p class="label">Rules catalogue</p>
       <h1 id="rules-title" class="display">Rules<span class="accent">.</span></h1>
-      <p class="lead page-head__lead">Twenty rules are live in loam.dev today, one more is planned. Each rule finds one
+      <p class="lead page-head__lead">Twenty-seven rules are live in loam.dev today, plus the opt-in <code>llm-slop</code>; one more is planned. Each rule finds one
       kind of problem, shows a flagged and a clean example, and tells you whether it can
       block your gate. All of them sit behind one stable <code>Rule</code> interface: a new
       rule extends the list, never the pipeline.</p>
@@ -63,6 +63,14 @@ const profileLabels = {
       <p class="rules-index__group">AI slop</p>
       <ul>
         <li><a href="#hardcoded-secrets" data-testid="rules-index-hardcoded-secrets">hardcoded-secrets</a></li>
+        <li><a href="#insecure-random" data-testid="rules-index-insecure-random">insecure-random</a></li>
+        <li><a href="#insecure-tls-callback" data-testid="rules-index-insecure-tls-callback">insecure-tls-callback</a></li>
+        <li><a href="#llm-slop" data-testid="rules-index-llm-slop">llm-slop</a></li>
+        <li><a href="#dependency-no-constraint" data-testid="rules-index-dependency-no-constraint">dependency-no-constraint</a></li>
+        <li><a href="#dependency-git-unpinned" data-testid="rules-index-dependency-git-unpinned">dependency-git-unpinned</a></li>
+        <li><a href="#dependency-insecure-source" data-testid="rules-index-dependency-insecure-source">dependency-insecure-source</a></li>
+        <li><a href="#dependency-overrides-in-published" data-testid="rules-index-dependency-overrides-in-published">dependency-overrides-in-published</a></li>
+        <li><a href="#app-lockfile-not-committed" data-testid="rules-index-app-lockfile-not-committed">app-lockfile-not-committed</a></li>
         <li><a href="#slop-empty-catch" data-testid="rules-index-slop-empty-catch">slop-empty-catch</a></li>
         <li><a href="#slop-unjustified-ignore" data-testid="rules-index-slop-unjustified-ignore">slop-unjustified-ignore</a></li>
         <li><a href="#slop-narrative-comment" data-testid="rules-index-slop-narrative-comment">slop-narrative-comment</a></li>
@@ -164,7 +172,7 @@ import '../../core/page_factory.dart';`}
         profileLabel={profileLabels.strict}
         slopLabel={slopLabel}
         cleanLabel={cleanLabel}
-        description="loam.dev finds duplicated code blocks using AST-normalised token hashing — exact copies (Type-1) and structurally identical blocks with renamed identifiers or literals (Type-2). Each Finding covers one cluster with all occurrence locations, so the baseline tracks the whole group as a single entry. A classic AI-agent side effect: helpers copy-pasted rather than extracted. Intentional boilerplate (copyWith, ==, hashCode, toString, toJson, fromJson, …) is skipped."
+        description="loam.dev finds duplicated code blocks using AST-normalised token hashing — exact copies (Type-1) and structurally identical blocks with renamed identifiers or literals (Type-2). Each Finding covers one cluster with all occurrence locations, so the baseline tracks the whole group as a single entry. A classic AI-agent side effect: helpers copy-pasted rather than extracted. Intentional boilerplate (copyWith, ==, hashCode, toString, toJson, fromJson, …) is skipped, and so are Flutter widget builders whose information is almost entirely framework vocabulary (text styles, controller set-up, list tiles, radios)."
         slopCode={`// feature_a/utils.dart
 String formatDate(DateTime d) =>
     '\${d.day}.\${d.month}.\${d.year}';
@@ -368,6 +376,192 @@ const apiKey = String.fromEnvironment('API_KEY');
 
 // or read at runtime
 final password = Platform.environment['DB_PASSWORD'];`}
+      />
+
+      <RuleCard
+        ruleId="insecure-random"
+        title="Predictable Random() for a secret"
+        status="live"
+        badgeLabel={live}
+        profile="strict"
+        profileLabel={profileLabels.strict}
+        slopLabel={slopLabel}
+        cleanLabel={cleanLabel}
+        description="Flags a dart:math Random() (or Random(seed)) whose value provably flows into a token, password, key, nonce or salt in the same declaration — a variable, field, parameter, map key or function result whose name ends in such a word (authToken, resetPassword, sessionKey, generateToken()). Random() is not cryptographic: its output can be predicted. The source is resolved on the element model, and the value is followed through local variables, StringBuffers, lists and closures. Without such a flow there is no finding: dice, shuffles, colours, jitter and animations stay silent, as do a bare token or key, correlators such as handleToken or sessionId, Random objects passed in as parameters, and test code. Severity: warning."
+        slopCode={`// predictable: Random() is not cryptographic
+Future<void> login(Api api) async {
+  final rng = Random();
+  final resetToken =
+      List.generate(32, (_) => rng.nextInt(16).toRadixString(16)).join();
+  await api.sendReset(resetToken);
+}`}
+        cleanCode={`// cryptographically secure generator
+Future<void> login(Api api) async {
+  final rng = Random.secure();
+  final resetToken =
+      List.generate(32, (_) => rng.nextInt(16).toRadixString(16)).join();
+  await api.sendReset(resetToken);
+}`}
+      />
+
+      <RuleCard
+        ruleId="insecure-tls-callback"
+        title="TLS check switched off or plaintext HTTP"
+        status="live"
+        badgeLabel={live}
+        profile="strict"
+        profileLabel={profileLabels.strict}
+        slopLabel={slopLabel}
+        cleanLabel={cleanLabel}
+        description="Flags code that turns off transport security, on the resolved element model. An HttpClient whose badCertificateCallback returns true on every path accepts any certificate, so anyone on the network can read and change the traffic (severity error). A plaintext http:// URL written into Uri.parse, Uri.tryParse, Uri.http or Uri(scheme: 'http') sends data unencrypted (severity warning). Callbacks that check the host or pin the certificate, localhost, 127.0.0.1, ::1, 0.0.0.0, the Android emulator host 10.0.2.2, URLs with a computed host or on port 0, a bypass inside if (kDebugMode), test code and generated files are never flagged."
+        slopCode={`// accepts every certificate
+final client = HttpClient()
+  ..badCertificateCallback = (cert, host, port) => true;
+
+final api = Uri.parse('http://api.example.com/v1');`}
+        cleanCode={`// trust exactly one pinned device certificate
+final client = HttpClient()
+  ..badCertificateCallback = (cert, host, port) =>
+      host == 'printer.local' && cert.pem == pinnedPem;
+
+final api = Uri.parse('https://api.example.com/v1');`}
+      />
+
+      <RuleCard
+        ruleId="llm-slop"
+        title="Large function judged as slop (opt-in, loam slop --llm)"
+        status="live"
+        badgeLabel={live}
+        profile="strict"
+        profileLabel={profileLabels.strict}
+        slopLabel={slopLabel}
+        cleanLabel={cleanLabel}
+        description="Opt-in rule: only runs with loam slop --llm. Functions, methods, getters and setters with a body of six or more lines are judged by an LLM that is never called by loam itself — your agent session answers the requests. Open requests are written to .loam/llm-requests.json; the agent answers them and loam slop --llm --answers FILE validates and stores the verdicts in .loam/verdicts.json (keyed by the code hash and the prompt version, meant to be committed). A finding exists only for a stored verdict labelled slop with a score of 0.7 or more, never from raw model output; code without a verdict is counted as open, not reported. The same code and the same verdict file always give the same findings, so CI only reads the file. Severity: warning. Generated files are skipped."
+        slopCode={`// stored verdict: slop, score 0.9
+int total(List<int> xs) {
+  // first we start with zero
+  var sum = 0;
+  // then we add every item
+  for (final x in xs) {
+    sum = sum + x;
+  }
+  return sum;
+}`}
+        cleanCode={`int total(List<int> xs) => xs.fold(0, (a, b) => a + b);`}
+      />
+
+      <RuleCard
+        ruleId="dependency-no-constraint"
+        title="Dependency without a version constraint"
+        status="live"
+        badgeLabel={live}
+        profile="strict"
+        profileLabel={profileLabels.strict}
+        slopLabel={slopLabel}
+        cleanLabel={cleanLabel}
+        description="Flags a pubspec.yaml dependency that is hosted on pub.dev and has no version constraint or the constraint any, so every pub get can pull in a breaking release. Reads pubspec.yaml only, offline. sdk:, path:, git: dependencies, dependency_overrides and workspace siblings are never flagged."
+        slopCode={`# accepts any release
+dependencies:
+  http: any
+  collection:`}
+        cleanCode={`# bounded range
+dependencies:
+  http: ^1.2.0
+  collection: ">=1.18.0 <2.0.0"`}
+      />
+
+      <RuleCard
+        ruleId="dependency-git-unpinned"
+        title="Git dependency without a fixed ref"
+        status="live"
+        badgeLabel={live}
+        profile="strict"
+        profileLabel={profileLabels.strict}
+        slopLabel={slopLabel}
+        cleanLabel={cleanLabel}
+        description="Flags a git: dependency in pubspec.yaml that follows a moving target: no ref, or a branch name such as main. A 40-character commit SHA or a version tag such as v1.2.3 counts as fixed. Offline, reads pubspec.yaml only."
+        slopCode={`# follows the default branch
+dependencies:
+  my_pkg:
+    git:
+      url: https://github.com/acme/my_pkg
+      ref: main`}
+        cleanCode={`# pinned to a commit
+dependencies:
+  my_pkg:
+    git:
+      url: https://github.com/acme/my_pkg
+      ref: 9f1c2ab3d4e5f60718293a4b5c6d7e8f90123456`}
+      />
+
+      <RuleCard
+        ruleId="dependency-insecure-source"
+        title="Dependency fetched over plaintext http"
+        status="live"
+        badgeLabel={live}
+        profile="strict"
+        profileLabel={profileLabels.strict}
+        slopLabel={slopLabel}
+        cleanLabel={cleanLabel}
+        description="Flags a hosted: or git: dependency source in pubspec.yaml that uses http://, so the package can be read or swapped on the network (severity error). localhost, 127.0.0.1 and ::1 are exempt. Offline, reads pubspec.yaml only."
+        slopCode={`# unencrypted package source
+dependencies:
+  corp_pkg:
+    hosted: http://pub.example.com
+    version: ^1.0.0`}
+        cleanCode={`# encrypted package source
+dependencies:
+  corp_pkg:
+    hosted: https://pub.example.com
+    version: ^1.0.0`}
+      />
+
+      <RuleCard
+        ruleId="dependency-overrides-in-published"
+        title="dependency_overrides in a publishable package"
+        status="live"
+        badgeLabel={live}
+        profile="strict"
+        profileLabel={profileLabels.strict}
+        slopLabel={slopLabel}
+        cleanLabel={cleanLabel}
+        description="Flags each dependency_overrides entry when the package can be published (publish_to is not none). Overrides do not apply to the package's consumers and hide the real constraints. Apps with publish_to: none, workspace roots and members are never flagged. Offline, reads pubspec.yaml only."
+        slopCode={`# override in a package meant for pub.dev
+name: my_package
+dependencies:
+  foo: ^1.0.0
+dependency_overrides:
+  foo:
+    path: ../foo`}
+        cleanCode={`# app, not published
+name: my_package
+publish_to: none
+dependencies:
+  foo: ^1.0.0
+dependency_overrides:
+  foo:
+    path: ../foo`}
+      />
+
+      <RuleCard
+        ruleId="app-lockfile-not-committed"
+        title="app lockfile missing or not committed"
+        status="live"
+        badgeLabel={live}
+        profile="strict"
+        profileLabel={profileLabels.strict}
+        slopLabel={slopLabel}
+        cleanLabel={cleanLabel}
+        description="Flags an app (publish_to: none) whose pubspec.lock is missing, or exists but git does not track it (untracked or ignored by .gitignore). Without a committed lockfile every checkout and CI run can resolve different versions. Publishable packages and workspace members are never flagged; outside a git repository only a missing lockfile is reported. Offline, uses the local git only."
+        slopCode={`# app, lockfile gitignored or never committed
+name: my_app
+publish_to: none
+# .gitignore:
+#   pubspec.lock`}
+        cleanCode={`# app, pubspec.lock committed
+name: my_app
+publish_to: none
+# git ls-files -> pubspec.lock`}
       />
 
       <RuleCard
@@ -626,7 +820,7 @@ class MyWidget extends StatelessWidget {
         profileLabel={profileLabels.strict}
         slopLabel={slopLabel}
         cleanLabel={cleanLabel}
-        description="Flags setState in a Flutter State that can run after the screen was closed: after an await, in catch or finally of a try that awaits, or in a Future.then, whenComplete or catchError callback, with no mounted check in between. On an unmounted State, setState throws. The official use_build_context_synchronously lint only covers BuildContext, not setState. Guards that count: if (!mounted) return;, if (!context.mounted) return;, if (mounted) … and mounted ? … : …. Only Flutter's State.setState counts, resolved on the element model; your own wrapper such as safeSetState is not flagged, and neither is unclear control flow. Severity: warning."
+        description="Flags setState in a Flutter State that can run after the screen was closed: after an await, in catch or finally of a try that awaits, in a Future.then, whenComplete or catchError callback, or in a deferred callback: Future.delayed, addPostFrameCallback, and a Timer, Timer.periodic or stream.listen whose timer or subscription is thrown away, so dispose() can never cancel it. Each needs a mounted check in between. On an unmounted State, setState throws. The official use_build_context_synchronously lint only covers BuildContext, not setState. Guards that count: if (!mounted) return;, if (!context.mounted) return;, if (mounted) … and mounted ? … : …. Only Flutter's State.setState counts, resolved on the element model; your own wrapper such as safeSetState is not flagged, and neither are unclear control flow, timers and subscriptions kept in a field, or addListener callbacks. Severity: warning."
         slopCode={`Future<void> _refresh() async {
   final orders = await api.loadOrders();
   setState(() => _orders = orders);

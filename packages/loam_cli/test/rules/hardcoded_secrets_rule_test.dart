@@ -114,7 +114,7 @@ final h = '${_j(['sk-proj-', 'a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6'])}';
 final a = '${_j(['AKIAIOSFODNN7', 'EXAMPLE'])}';
 final b = '${_j(['-----BEGIN PRIVATE', ' KEY-----'])}';
 final c = '${_j(['pk_live_', 'a1B2c3D4e5F6g7H8'])}';
-final d = 'route-REDACTED';
+final d = '${_j(['route-sk-', 'some-very-long-kebab-case-identifier-name'])}';
 ''');
       expect(findings, isEmpty);
     });

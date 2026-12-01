@@ -1,6 +1,6 @@
 name: loam
-description: "Dart/Flutter: unused API, circular deps, boundaries, duplicates, complexity, catch, secrets, ignores, narrative/workflow/placeholder, stubs, assertions, resources, setState, a11y."
-version: 0.1.16
+description: "unused,circular,boundar,duplicat,complex,catch,ignore,secrets,TLS,random,constrain,unpinn,insecur,override,lockfile,narrat,workfl,placehold,stub,assert,resource,setState,llm,a11y"
+version: 0.1.17
 repository: https://github.com/silvio-l/loam
 homepage: https://getloam.dev
 topics:

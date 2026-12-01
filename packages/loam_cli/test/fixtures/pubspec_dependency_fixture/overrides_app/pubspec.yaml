@@ -1,0 +1,9 @@
+name: app
+publish_to: none
+environment:
+  sdk: ^3.0.0
+dependencies:
+  foo: ^1.0.0
+dependency_overrides:
+  foo:
+    path: ../foo

@@ -60,3 +60,8 @@ abstract interface class FileRule implements Rule {
 List<Finding> runPerFile(FileRule rule, ProjectLoadResult result) => [
   for (final file in result.resolved) ...rule.runFile(file),
 ];
+
+/// A [Rule] that reads no Dart source at all (e.g. it reads `pubspec.yaml`
+/// from disk). Like [FileRule] it needs no resolved project, so a run whose
+/// active rules are all [FileRule]s or [ResolutionFreeRule]s only parses.
+abstract interface class ResolutionFreeRule implements Rule {}

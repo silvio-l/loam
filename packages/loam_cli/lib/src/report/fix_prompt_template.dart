@@ -1,7 +1,7 @@
 /// Versioniertes Fix-Prompt-Template für den interaktiven HTML-Report.
 ///
 /// Das Template ist eine Dart-Konstante und trägt den expliziten `prompt@ver`-
-/// Marker gemäß internal-notes (`VerdictCache`, `prompt@ver`, Invariante 5).
+/// Marker (`VerdictCache`, `prompt@ver`, Reproduzierbarkeits-Invariante).
 ///
 /// Design-Entscheidung (issue 07):
 /// - Das Template-String-Format wird sowohl von der Dart-Funktion

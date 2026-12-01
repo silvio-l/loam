@@ -117,7 +117,10 @@ import '../../styles/how.css';
           <p class="label compare__tag">Vollaudit · ignoriert die Baseline</p>
           <h3 id="compare-scan" class="h3"><code>loam scan</code></h3>
           <p class="body-copy">Lässt jede aktive Rule über das ganze Projekt laufen und zeigt <em>alle</em> Findings, egal was in der Baseline steht. Nimm es, wenn du loam.dev in ein
-            bestehendes Repo holst: Gesamtbild ansehen, Wichtiges beheben, den Rest mit <code>loam baseline --write</code> einfrieren.</p>
+            bestehendes Repo holst: Gesamtbild ansehen, Wichtiges beheben, den Rest mit <code>loam baseline --write</code> einfrieren.
+            Die Diagnostics des Dart-SDK-Analyzers kommen standardmäßig in den Report (Herkunft <code>analyzer</code>);
+            <code>--no-analyzer</code> schaltet das ab. Andere Werkzeuge docken über eine SARIF-Datei an, die unter
+            <code>sources:</code> in <code>loam.yaml</code> steht, markiert mit dem Namen der Quelle.</p>
         </article>
 
         <article class="compare__item compare__item--gate rv" aria-labelledby="compare-gate">

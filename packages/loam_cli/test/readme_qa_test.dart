@@ -13,7 +13,7 @@ final String? _noBashOnWindows = Platform.isWindows
     : null;
 
 /// Public-Docs-QS im Gate: die deterministischen Struktur-Invarianten der
-/// Root-README (Pflicht-Marker aus internal-notes, Bild-/Link-Existenz,
+/// Root-README (Pflicht-Marker aus der Public-Docs-Spec, Bild-/Link-Existenz,
 /// Anti-Vokabular) laufen bei jedem `dart test` mit — 0 Token, scheitert bei Drift.
 ///
 /// Die bewusste Push-Attestierung (`attest` + pre-push-Hook) sitzt bewusst NICHT
@@ -286,7 +286,7 @@ void main() {
   );
 
   test(
-    'Doku-Link auf nicht exportierten Pfad erzwingt Rot (.ossallowlist)',
+    'Doku-Link auf nicht exportierten Pfad erzwingt Rot (LOAM_PUBLIC_PATHS)',
     skip: _noBashOnWindows,
     () {
       final repoRoot = Directory.current.uri.resolve('../../').toFilePath();
@@ -296,8 +296,8 @@ void main() {
         return;
       }
       // Sandbox-Repo: das Skript leitet ROOT aus seinem Ort ab. Nur
-      // docs/developer-guide.md ist exportiert, PRD.md existiert, ist aber intern.
-      final root = Directory.systemTemp.createTempSync('loam_ossallow_');
+      // docs/developer-guide.md ist exportiert, internal-notes.md existiert, ist aber intern.
+      final root = Directory.systemTemp.createTempSync('loam_public_');
       try {
         void put(String path, String body) {
           final f = File('${root.path}/$path')..createSync(recursive: true);
@@ -305,21 +305,23 @@ void main() {
         }
 
         put('tool/docs-attest.sh', qa.readAsStringSync());
-        put('.ossallowlist', 'docs/developer-guide.md\n');
+        put('loam.public', 'docs/developer-guide.md\n');
         put('packages/loam_cli/bin/loam.dart', '// no commands\n');
-        put('internal-notes', '# prd\n');
+        put('internal-notes', '# notes\n');
         put(
           'docs/developer-guide.md',
-          '[ok](developer-guide.md) [intern](PRD.md)\n',
+          '[ok](developer-guide.md) [intern](internal-notes.md)\n',
         );
         put(
           'README.md',
           '[ok](docs/developer-guide.md) [intern](internal-notes)\n',
         );
-        final r = Process.runSync('bash', [
-          'tool/docs-attest.sh',
-          'check',
-        ], workingDirectory: root.path);
+        final r = Process.runSync(
+          'bash',
+          ['tool/docs-attest.sh', 'check'],
+          workingDirectory: root.path,
+          environment: {'LOAM_PUBLIC_PATHS': '${root.path}/loam.public'},
+        );
         final out = '${r.stdout}';
         expect(r.exitCode, isNot(0), reason: out);
         expect(out, contains('README verweist auf internen'));

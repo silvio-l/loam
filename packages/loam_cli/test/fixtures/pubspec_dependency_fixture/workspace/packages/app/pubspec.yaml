@@ -1,0 +1,7 @@
+name: ws_app
+resolution: workspace
+environment:
+  sdk: ^3.6.0
+dependencies:
+  ws_core: any
+  plain_dep: ^1.0.0

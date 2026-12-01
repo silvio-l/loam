@@ -1,0 +1,9 @@
+{
+  "name": "loam",
+  "description": "Drive the loam.dev CLI from an agent: run loam with --format json, check the report schema, fix new findings and keep the baseline/ratchet gate green.",
+  "author": { "name": "Silvio Lindstedt" },
+  "homepage": "https://getloam.dev",
+  "repository": "https://github.com/silvio-l/loam",
+  "license": "MIT",
+  "keywords": ["dart", "flutter", "static-analysis", "ai-slop", "quality-gate"]
+}

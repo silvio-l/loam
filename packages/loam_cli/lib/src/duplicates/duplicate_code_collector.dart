@@ -1,8 +1,11 @@
 import 'dart:convert';
+import 'dart:math' as math;
 
 import 'package:analyzer/dart/ast/ast.dart';
 import 'package:analyzer/dart/ast/token.dart';
 import 'package:analyzer/dart/ast/visitor.dart';
+import 'package:analyzer/dart/element/element.dart';
+import 'package:analyzer/dart/element/type.dart';
 import 'package:analyzer/source/line_info.dart';
 import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
@@ -12,6 +15,7 @@ import '../loader/project_loader.dart';
 import '../rules/generated_file.dart';
 import 'boilerplate_matcher.dart';
 import 'duplicate_cluster.dart';
+import 'information_content.dart';
 
 export 'duplicate_cluster.dart';
 
@@ -94,6 +98,7 @@ class DuplicateCodeCollector {
 
       // Visit the compilation unit's AST to collect all function bodies.
       final visitor = _BodyCollector(
+        projectRoot: projectRoot,
         relPath: relPath,
         lineInfo: lineInfo,
         boilerplate: boilerplate,
@@ -110,19 +115,37 @@ class DuplicateCodeCollector {
     //  • kMinDuplicateTokens — short blocks (getters, trivial helpers) excluded.
     //  • kMinDistinctTokenTypes — low-diversity blocks (repetitive fill,
     //    data-initialisation, pure x+x+…+x patterns) excluded.
+    final candidates = [
+      for (final block in blocks)
+        if (block.tokens.length >= kMinDuplicateTokens &&
+            block.tokens.toSet().length >= kMinDistinctTokenTypes)
+          block,
+    ];
     final bySequence = <String, List<_Block>>{};
-    for (final block in blocks) {
-      if (block.tokens.length < kMinDuplicateTokens) continue;
-      if (block.tokens.toSet().length < kMinDistinctTokenTypes) continue;
+    for (final block in candidates) {
       final key = block.tokens.join(' ');
       (bySequence[key] ??= []).add(block);
     }
+
+    // Stage 1 of the boilerplate filter: corpus frequencies over every
+    // candidate body of this scan.
+    final information = InformationModel.fromCorpus(
+      candidates.map((b) => b.terms),
+    );
 
     // Step 3: every sequence with ≥ 2 occurrences is a cluster.
     final clusters = <DuplicateCluster>[];
     for (final entry in bySequence.entries) {
       final group = entry.value;
       if (group.length < 2) continue;
+
+      // Stage 2: a cluster counts by its most informative occurrence, so it
+      // is only dropped when every copy is Flutter framework boilerplate.
+      if (boilerplate.enabled &&
+          group.map((b) => information.domainShare(b.terms)).reduce(math.max) <
+              kMinDomainInformationShare) {
+        continue;
+      }
 
       // Sort locations lexicographically (filePath → startLine) for
       // determinism (Invariant 5) and stable fingerprint anchor.
@@ -198,6 +221,7 @@ class _Block {
     required this.startLine,
     required this.endLine,
     required this.tokens,
+    required this.terms,
   });
 
   /// POSIX path relative to the project root.
@@ -221,6 +245,9 @@ class _Block {
   /// Comments and whitespace are never emitted by the token stream, so they
   /// are implicitly ignored.
   final List<String> tokens;
+
+  /// The raw tokens of the body, classified for the information filter.
+  final List<BodyTerm> terms;
 }
 
 // ---------------------------------------------------------------------------
@@ -235,10 +262,13 @@ class _Block {
 /// Karp line-level) is out of scope for this iteration.
 class _BodyCollector extends RecursiveAstVisitor<void> {
   _BodyCollector({
+    required this.projectRoot,
     required this.relPath,
     required this.lineInfo,
     required this.boilerplate,
   });
+
+  final String projectRoot;
 
   final String relPath;
 
@@ -277,7 +307,9 @@ class _BodyCollector extends RecursiveAstVisitor<void> {
   void _collectBody(FunctionBody body) {
     if (body is EmptyFunctionBody) return;
 
-    final tokens = _normaliseBody(body);
+    final tokens = <String>[];
+    final terms = <BodyTerm>[];
+    _normaliseBody(body, tokens, terms);
     if (tokens.isEmpty) return;
 
     final startLoc = lineInfo.getLocation(body.offset);
@@ -289,6 +321,7 @@ class _BodyCollector extends RecursiveAstVisitor<void> {
         startLine: startLoc.lineNumber,
         endLine: endLoc.lineNumber,
         tokens: tokens,
+        terms: terms,
       ),
     );
   }
@@ -311,13 +344,21 @@ class _BodyCollector extends RecursiveAstVisitor<void> {
   ///   skeleton so different AST shapes produce different sequences.
   ///
   /// Comments and whitespace are never emitted by the Dart token stream.
-  List<String> _normaliseBody(FunctionBody body) {
+  ///
+  /// Alongside, [terms] receives every raw token classified for the
+  /// information filter: identifiers resolved to the SDK or another package
+  /// are framework vocabulary, all other identifiers domain vocabulary.
+  void _normaliseBody(
+    FunctionBody body,
+    List<String> result,
+    List<BodyTerm> terms,
+  ) {
+    final vocabulary = _VocabularyFinder.find(body);
     final idMap = <String, int>{};
     var idCounter = 0;
     final litMap = <String, int>{};
     var litCounter = 0;
 
-    final result = <String>[];
     Token? tok = body.beginToken;
     final endOffset = body.end;
 
@@ -331,6 +372,18 @@ class _BodyCollector extends RecursiveAstVisitor<void> {
           idMap[tok.lexeme] = slot;
         }
         result.add('ID#$slot');
+        terms.add(
+          BodyTerm(
+            tok.lexeme,
+            vocabulary.framework.contains(tok.offset)
+                ? TermKind.framework
+                : vocabulary.sdkType.contains(tok.offset)
+                ? TermKind.sdkType
+                : vocabulary.local.contains(tok.offset)
+                ? TermKind.local
+                : TermKind.domain,
+          ),
+        );
       } else if (_isLiteral(tok.type)) {
         // Avoid putIfAbsent to prevent closure allocation overhead in tight loop
         var slot = litMap[tok.lexeme];
@@ -339,14 +392,14 @@ class _BodyCollector extends RecursiveAstVisitor<void> {
           litMap[tok.lexeme] = slot;
         }
         result.add('LIT#$slot');
+        terms.add(BodyTerm(tok.lexeme, TermKind.literal));
       } else {
         // Keywords, punctuation, operators — keep as structural skeleton.
         result.add(tok.lexeme);
+        terms.add(BodyTerm(tok.lexeme, TermKind.structure));
       }
       tok = tok.next;
     }
-
-    return result;
   }
 
   /// Returns `true` when [type] represents a literal value token.
@@ -357,5 +410,138 @@ class _BodyCollector extends RecursiveAstVisitor<void> {
         type == TokenType.HEXADECIMAL ||
         type == TokenType.STRING_INTERPOLATION_EXPRESSION ||
         type == TokenType.STRING_INTERPOLATION_IDENTIFIER;
+  }
+}
+
+/// Collects the offsets of identifiers inside a body that belong to the
+/// Flutter framework: the body's framework vocabulary. Element-based, not by
+/// name (Invariant 1). An identifier is framework vocabulary when
+/// - it resolves to a declaration in `package:flutter` or `dart:ui`
+///   (`TextStyle`, `Theme.of`, the `child:` label of a widget), or
+/// - it names a variable, parameter or field whose static type is declared
+///   there (`context`, a local `colorScheme`, an `AnimationController` field),
+///
+/// Type names from the Dart SDK (`String`, `Duration`) are collected
+/// separately: they weigh like framework vocabulary only in a body that also
+/// uses Flutter vocabulary, so pure Dart duplicates are never filtered.
+///
+/// Other uses of the Dart SDK and of other packages count as domain
+/// vocabulary: string, number and collection calls are the language of real
+/// logic.
+///
+/// Separately it collects the offsets of local variables and parameters that
+/// are not framework vocabulary: their names are the body's own choice (a
+/// Type-2 clone renames them), so they carry no shared information.
+class _VocabularyFinder extends RecursiveAstVisitor<void> {
+  _VocabularyFinder();
+
+  static _VocabularyFinder find(FunctionBody body) {
+    final finder = _VocabularyFinder();
+    body.accept(finder);
+    finder.local.removeAll(finder.framework);
+    finder.sdkType.removeAll(finder.framework);
+    return finder;
+  }
+
+  /// Offsets of framework identifiers.
+  final Set<int> framework = {};
+
+  /// Offsets of Dart SDK type names.
+  final Set<int> sdkType = {};
+
+  /// Offsets of local variables and parameters.
+  final Set<int> local = {};
+
+  @override
+  void visitSimpleIdentifier(SimpleIdentifier node) {
+    final element = node.element;
+    if (_isFlutterElement(element) ||
+        (_isVariableLike(element) && _isFlutterType(node.staticType))) {
+      framework.add(node.token.offset);
+    } else if (element is LocalVariableElement ||
+        element is FormalParameterElement &&
+            element.enclosingElement is! ConstructorElement) {
+      local.add(node.token.offset);
+    }
+    super.visitSimpleIdentifier(node);
+  }
+
+  @override
+  void visitNamedArgument(NamedArgument node) {
+    // `child:` of a widget: the label names a framework parameter.
+    if (_isFlutterElement(node.correspondingParameter)) {
+      framework.add(node.name.offset);
+    }
+    super.visitNamedArgument(node);
+  }
+
+  @override
+  void visitDeclaredIdentifier(DeclaredIdentifier node) {
+    local.add(node.name.offset);
+    super.visitDeclaredIdentifier(node);
+  }
+
+  @override
+  void visitFormalParameterList(FormalParameterList node) {
+    for (final parameter in node.parameters) {
+      final name = parameter.name;
+      if (name != null) local.add(name.offset);
+    }
+    super.visitFormalParameterList(node);
+  }
+
+  @override
+  void visitAssignmentExpression(AssignmentExpression node) {
+    // The target of `field = …` resolves through writeElement/writeType, not
+    // through the identifier's own element.
+    final target = node.leftHandSide;
+    if (target is SimpleIdentifier && _isFlutterType(node.writeType)) {
+      framework.add(target.token.offset);
+    }
+    super.visitAssignmentExpression(node);
+  }
+
+  @override
+  void visitNamedType(NamedType node) {
+    // Type names from Flutter or the Dart SDK (`TextStyle`, `String`,
+    // `Duration`) are vocabulary, not logic; project types stay domain.
+    final element = node.element;
+    if (_isFlutterElement(element)) {
+      framework.add(node.name.offset);
+    } else if (_isSdkElement(element)) {
+      sdkType.add(node.name.offset);
+    }
+    super.visitNamedType(node);
+  }
+
+  @override
+  void visitVariableDeclaration(VariableDeclaration node) {
+    final element = node.declaredFragment?.element;
+    if (_isFlutterType(element?.type)) {
+      framework.add(node.name.offset);
+    } else if (element is LocalVariableElement) {
+      local.add(node.name.offset);
+    }
+    super.visitVariableDeclaration(node);
+  }
+
+  static bool _isVariableLike(Element? element) =>
+      element is VariableElement || element is PropertyAccessorElement;
+
+  static bool _isFlutterType(DartType? type) =>
+      type is InterfaceType && _isFlutterElement(type.element);
+
+  static bool _isSdkElement(Element? element) =>
+      element?.library?.uri.scheme == 'dart';
+
+  static bool _isFlutterElement(Element? element) {
+    // A parameter's library is that of the function or constructor
+    // declaring it.
+    final uri = (element?.library ?? element?.enclosingElement?.library)?.uri;
+    if (uri == null) return false;
+    if (uri.scheme == 'dart') return uri.path == 'ui';
+    return uri.scheme == 'package' &&
+        uri.pathSegments.isNotEmpty &&
+        uri.pathSegments.first == 'flutter';
   }
 }

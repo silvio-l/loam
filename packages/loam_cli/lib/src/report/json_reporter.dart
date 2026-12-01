@@ -55,7 +55,7 @@ import 'reporter.dart';
 /// `invalid-expiry`, `unknown-rule`, `misplaced-expiry`. All keys are additive:
 /// consumers must ignore unknown keys and unknown `kind` values.
 /// `evaluatedOn` is the only clock-derived value; it exists because expiry
-/// makes the result depend on the day (internal-notes, Invariante 5).
+/// makes the result depend on the day (Reproduzierbarkeits-Invariante).
 ///
 /// pure renderer, ADR 0001: no I/O, no exit-code logic, no thresholds.
 /// Invariant 5 (reproducible): no timestamps (the date-only `suppression.evaluatedOn` is the
@@ -96,6 +96,11 @@ class JsonReporter implements Reporter {
       },
       if (!payload.suppressionAudit.isEmpty)
         'suppression': payload.suppressionAudit.toJson(),
+      if (payload.llmOpenRequests != null)
+        'llm': {
+          'openRequests': payload.llmOpenRequests,
+          'requestsFile': payload.llmRequestsFile,
+        },
       if (stats != null)
         'scan': {
           'filesAnalyzed': stats.filesAnalyzed,
@@ -130,6 +135,7 @@ class JsonReporter implements Reporter {
       'column': f.column, // null is serialised as JSON null
       'message': f.message,
       'fingerprint': f.fingerprint,
+      'origin': f.origin.name, // additive: 'loam' | 'analyzer'
       'kind': f.kind, // agent-proof classifier; null is serialised as JSON null
       'remedy':
           f.remedy, // concrete next action; null is serialised as JSON null

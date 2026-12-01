@@ -43,6 +43,7 @@ class BaselineException implements Exception {
 ///   "schemaVersion": 1,
 ///   "rulesetVersion": "ruleset@abc123",
 ///   "fingerprintScheme": 2,
+///   "promptVersion": "prompt@1",   // only when the LLM rule is active
 ///   "findings": [
 ///     {
 ///       "fingerprint": "abc123def456abcd",
@@ -81,7 +82,13 @@ class BaselineEngine {
   ///
   /// [rulesetVersion] is written verbatim; derive it via
   /// [AnalysisRunner.rulesetVersion] to stay in sync with the active rule set.
-  void write(List<Finding> findings, String rulesetVersion) {
+  /// [promptVersion] is written only when given, i.e. when the LLM rule is
+  /// active; otherwise the field stays out of the file.
+  void write(
+    List<Finding> findings,
+    String rulesetVersion, {
+    String? promptVersion,
+  }) {
     _writeEntries(
       [
         for (final f in findings)
@@ -95,6 +102,7 @@ class BaselineEngine {
       ],
       rulesetVersion: rulesetVersion,
       fingerprintScheme: currentFingerprintScheme,
+      promptVersion: promptVersion,
     );
   }
 
@@ -119,6 +127,7 @@ class BaselineEngine {
       remaining,
       rulesetVersion: baseline.rulesetVersion,
       fingerprintScheme: baseline.fingerprintScheme,
+      promptVersion: baseline.promptVersion,
     );
     return removed;
   }
@@ -130,6 +139,7 @@ class BaselineEngine {
     List<BaselineFinding> entries, {
     required String rulesetVersion,
     required int fingerprintScheme,
+    String? promptVersion,
   }) {
     final sorted = List<BaselineFinding>.from(entries)
       ..sort((a, b) {
@@ -144,6 +154,7 @@ class BaselineEngine {
       'schemaVersion': _kSchemaVersion,
       'rulesetVersion': rulesetVersion,
       'fingerprintScheme': fingerprintScheme,
+      'promptVersion': ?promptVersion,
       'findings': sorted
           .map(
             (f) => <String, Object>{
@@ -229,12 +240,15 @@ class BaselineEngine {
       final pool = <String, List<BaselineFinding>>{};
       for (final bf in fixedFindings) {
         pool
-            .putIfAbsent(key(bf.ruleId, bf.filePath, bf.message), () => [])
+            .putIfAbsent(
+              key(bf.ruleId, _posix(bf.filePath), bf.message),
+              () => [],
+            )
             .add(bf);
       }
       final stillNew = <Finding>[];
       for (final f in newFindings) {
-        final candidates = pool[key(f.ruleId, f.filePath, f.message)];
+        final candidates = pool[key(f.ruleId, _posix(f.filePath), f.message)];
         if (candidates != null && candidates.isNotEmpty) {
           candidates.removeAt(0);
           keptFindings.add(f);
@@ -324,7 +338,7 @@ class BaselineEngine {
         BaselineFinding(
           fingerprint: entry['fingerprint'] as String? ?? '',
           ruleId: entry['ruleId'] as String? ?? '',
-          filePath: entry['filePath'] as String? ?? '',
+          filePath: _posix(entry['filePath'] as String? ?? ''),
           line: entry['line'] as int? ?? 0,
           message: entry['message'] as String? ?? '',
         ),
@@ -338,7 +352,11 @@ class BaselineEngine {
         final int v => v,
         _ => 1,
       },
+      promptVersion: json['promptVersion'] as String?,
       findings: findings,
     );
   }
 }
+
+/// Platform-neutral (POSIX) form of a stored or reported path.
+String _posix(String path) => path.replaceAll(r'\', '/');

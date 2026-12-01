@@ -20,8 +20,16 @@ trap 'rm -rf "$(dirname "$WORK")"' EXIT
 cat > "$WORK/pubspec.yaml" <<'EOF'
 name: shopcart
 description: Demo project for the loam.dev report preview.
+publish_to: none
 environment:
   sdk: ">=3.0.0 <4.0.0"
+dependencies:
+  http_helper: any
+  shared_models:
+    git:
+      url: https://example.com/shared_models.git
+  legacy_sync:
+    hosted: http://pub.example.com
 EOF
 
 cat > "$WORK/lib/models/order.dart" <<'EOF'

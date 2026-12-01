@@ -4,6 +4,7 @@ import 'package:path/path.dart' as p;
 import 'package:pub_semver/pub_semver.dart';
 import 'package:yaml/yaml.dart';
 
+import '../model/project_path.dart';
 import '../rules/rule_profile.dart';
 import 'architecture_config.dart';
 import 'loam_config.dart';
@@ -52,7 +53,7 @@ abstract final class ConfigLoader {
   /// Dart's own `analysis_options.yaml` (found by walking up) and means a
   /// repo-root config is honoured even when a sub-package is analysed. The walk
   /// is **bounded at the git root** so discovery stays repo-relative and
-  /// reproducible across machines and CI (internal-notes Invariant 5) — a
+  /// reproducible across machines and CI (reproducibility invariant) — a
   /// `loam.yaml` above the repository (e.g. in `$HOME`) is never picked up.
   /// When no git root is found, only `<projectRoot>/loam.yaml` is considered.
   ///
@@ -67,9 +68,11 @@ abstract final class ConfigLoader {
   ///   layers;
   ///   `code_duplicates.boilerplate` is a scalar override.
   /// - `source_dirs` / `update_check` / `a11y` / `auto_update` /
-  ///   `required_version` / `profile` / `strict_baseline` / `cache`: scalar
+  ///   `required_version` / `profile` / `strict_baseline` / `cache` / `analyzer`: scalar
   ///   override; a layer that omits the key inherits the value from the farther
   ///   layer.
+  /// - `sources`: merged per source name — the nearer entry replaces a farther
+  ///   one of the same name, new names are appended (farther first).
   ///
   /// [knownRuleIds]: when non-null, any ruleId in the `rules` map of **any**
   /// layer that is NOT in this set triggers a [ConfigLoadException]. When null,
@@ -85,8 +88,9 @@ abstract final class ConfigLoader {
     }
 
     var merged = _PartialConfig.empty();
+    final root = p.normalize(p.absolute(projectRoot));
     for (final file in files) {
-      merged = merged.overlay(_parseFile(file, knownRuleIds));
+      merged = merged.overlay(_parseFile(file, knownRuleIds, root));
     }
     final config = merged.materialize();
     _validateBoundaries(config);
@@ -153,7 +157,11 @@ abstract final class ConfigLoader {
 
   /// Parses a single `loam.yaml` [file] into a [_PartialConfig] (absent keys
   /// stay null so layering can tell "omitted" from "set to the default value").
-  static _PartialConfig _parseFile(File file, Set<String>? knownRuleIds) {
+  static _PartialConfig _parseFile(
+    File file,
+    Set<String>? knownRuleIds,
+    String projectRoot,
+  ) {
     final content = file.readAsStringSync();
 
     YamlMap doc;
@@ -195,7 +203,9 @@ abstract final class ConfigLoader {
       requiredVersion: _parseRequiredVersion(doc),
       profile: _parseProfile(doc),
       strictBaseline: _parseBool(doc, 'strict_baseline'),
+      llmCommand: _parseLlmCommand(doc),
       cache: _parseBool(doc, 'cache'),
+      includeAnalyzer: _parseBool(doc, 'analyzer'),
       skipBoilerplate: _parseBool(codeDuplicates, 'boilerplate'),
       boilerplateMethods:
           _parseNameList(codeDuplicates, 'boilerplate_methods') ?? const [],
@@ -205,7 +215,88 @@ abstract final class ConfigLoader {
           _parseNameList(assertionFree, 'assertion_functions') ?? const [],
       layers: _parseLayers(doc),
       boundaries: _parseBoundaries(doc),
+      sources: _parseSources(doc, file, projectRoot),
     );
+  }
+
+  /// Names a `sources:` entry cannot take: they are origins of their own.
+  static const _reservedSourceNames = {'loam', 'analyzer'};
+
+  /// Parses `sources` (list of `{name, sarif}` entries). Absent -> empty.
+  ///
+  /// `sarif` is resolved against the directory of [file] and stored
+  /// project-relative POSIX, so every config layer and every machine yields
+  /// the same value (it is part of the ruleset version).
+  static List<SourceConfig> _parseSources(
+    YamlMap doc,
+    File file,
+    String projectRoot,
+  ) {
+    final raw = doc['sources'];
+    if (raw == null) return const [];
+    if (raw is! YamlList) {
+      throw ConfigLoadException(
+        '$fileName: "sources" must be a list of {name, sarif} entries.',
+      );
+    }
+    final sources = <SourceConfig>[];
+    for (final item in raw) {
+      if (item is! YamlMap) {
+        throw ConfigLoadException(
+          '$fileName: each entry in "sources" must be a mapping with "name" '
+          'and "sarif", got: $item.',
+        );
+      }
+      for (final key in item.keys) {
+        if (key != 'name' && key != 'sarif') {
+          throw ConfigLoadException(
+            '$fileName: unknown key "$key" in a "sources" entry. '
+            'Known keys: name, sarif.',
+          );
+        }
+      }
+      final name = item['name'];
+      if (name is! String || !RegExp(r'^[a-z0-9][a-z0-9_-]*$').hasMatch(name)) {
+        throw ConfigLoadException(
+          '$fileName: each source needs a "name" of lowercase letters, '
+          'digits, "-" and "_" (e.g. "semgrep"), got: $name.',
+        );
+      }
+      if (_reservedSourceNames.contains(name)) {
+        throw ConfigLoadException(
+          '$fileName: source name "$name" is reserved; choose another name.',
+        );
+      }
+      if (sources.any((s) => s.name == name)) {
+        throw ConfigLoadException(
+          '$fileName: source "$name" is listed twice in "sources".',
+        );
+      }
+      final sarif = item['sarif'];
+      if (sarif is! String || sarif.trim().isEmpty) {
+        throw ConfigLoadException(
+          '$fileName: source "$name" needs "sarif", the path of the SARIF '
+          'file to read, got: $sarif.',
+        );
+      }
+      final posix = sarif.trim().replaceAll(r'\', '/');
+      if (posix.startsWith('/') || RegExp(r'^[A-Za-z]:').hasMatch(posix)) {
+        throw ConfigLoadException(
+          '$fileName: source "$name": "sarif" must be relative to the '
+          'directory of $fileName, not an absolute path, got: "$sarif".',
+        );
+      }
+      final absolute = p.normalize(
+        p.join(file.parent.absolute.path, p.joinAll(p.posix.split(posix))),
+      );
+      sources.add(
+        SourceConfig(
+          name: name,
+          sarif: projectRelativePosixPath(absolute, projectRoot),
+        ),
+      );
+    }
+    return sources;
   }
 
   /// Reads the optional mapping [section] (whose only legal keys are
@@ -343,6 +434,19 @@ abstract final class ConfigLoader {
       );
     }
     return raw;
+  }
+
+  /// Parses `llm_command` (non-empty string). Absent → `null`: no process is
+  /// ever started (ADR 0008/0009).
+  static String? _parseLlmCommand(YamlMap doc) {
+    final raw = doc['llm_command'];
+    if (raw == null) return null;
+    if (raw is! String || raw.trim().isEmpty) {
+      throw ConfigLoadException(
+        '$fileName: "llm_command" must be a non-empty string, got: $raw.',
+      );
+    }
+    return raw.trim();
   }
 
   /// Parses `profile` (`core` | `strict`). Absent → `null` (inherit).
@@ -508,13 +612,16 @@ class _PartialConfig {
     this.requiredVersion,
     this.profile,
     this.strictBaseline,
+    this.llmCommand,
     this.cache,
+    this.includeAnalyzer,
     this.skipBoilerplate,
     this.boilerplateMethods = const [],
     this.reservedAnnotations = const [],
     this.assertionFunctions = const [],
     this.layers = const {},
     this.boundaries = const [],
+    this.sources = const [],
   });
 
   const _PartialConfig.empty()
@@ -527,13 +634,16 @@ class _PartialConfig {
       requiredVersion = null,
       profile = null,
       strictBaseline = null,
+      llmCommand = null,
       cache = null,
+      includeAnalyzer = null,
       skipBoilerplate = null,
       boilerplateMethods = const [],
       reservedAnnotations = const [],
       assertionFunctions = const [],
       layers = const {},
-      boundaries = const [];
+      boundaries = const [],
+      sources = const [];
 
   final Map<String, bool> ruleToggles;
   final List<String> ignoreGlobs;
@@ -544,13 +654,16 @@ class _PartialConfig {
   final VersionConstraint? requiredVersion;
   final RuleProfile? profile;
   final bool? strictBaseline;
+  final String? llmCommand;
   final bool? cache;
+  final bool? includeAnalyzer;
   final bool? skipBoilerplate;
   final List<String> boilerplateMethods;
   final List<String> reservedAnnotations;
   final List<String> assertionFunctions;
   final Map<String, String> layers;
   final List<LayerBoundary> boundaries;
+  final List<SourceConfig> sources;
 
   /// Returns the result of layering [nearer] on top of `this` (the farther
   /// layer). `rules` merge per ruleId, `ignore` lists concatenate (farther
@@ -569,7 +682,13 @@ class _PartialConfig {
       for (final b in nearer.boundaries) b.from: b,
     };
 
+    final mergedSources = <String, SourceConfig>{
+      for (final s in sources) s.name: s,
+      for (final s in nearer.sources) s.name: s,
+    };
+
     return _PartialConfig(
+      sources: mergedSources.values.toList(),
       layers: {...layers, ...nearer.layers},
       boundaries: mergedBoundaries.values.toList(),
       ruleToggles: mergedToggles,
@@ -581,7 +700,9 @@ class _PartialConfig {
       requiredVersion: nearer.requiredVersion ?? requiredVersion,
       profile: nearer.profile ?? profile,
       strictBaseline: nearer.strictBaseline ?? strictBaseline,
+      llmCommand: nearer.llmCommand ?? llmCommand,
       cache: nearer.cache ?? cache,
+      includeAnalyzer: nearer.includeAnalyzer ?? includeAnalyzer,
       skipBoilerplate: nearer.skipBoilerplate ?? skipBoilerplate,
       boilerplateMethods: _union(boilerplateMethods, nearer.boilerplateMethods),
       reservedAnnotations: _union(
@@ -610,12 +731,15 @@ class _PartialConfig {
     requiredVersion: requiredVersion,
     profile: profile,
     strictBaseline: strictBaseline ?? false,
+    llmCommand: llmCommand,
     cache: cache ?? true,
+    includeAnalyzer: includeAnalyzer ?? true,
     skipBoilerplate: skipBoilerplate ?? true,
     boilerplateMethods: List.unmodifiable(boilerplateMethods),
     reservedAnnotations: List.unmodifiable(reservedAnnotations),
     assertionFunctions: List.unmodifiable(assertionFunctions),
     layers: Map.unmodifiable(layers),
     boundaries: List.unmodifiable(boundaries),
+    sources: List.unmodifiable(sources),
   );
 }

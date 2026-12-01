@@ -1,0 +1,7 @@
+name: llm_slop_fixture
+description: "Test fixture for the llm-slop rule tests."
+version: 0.0.1
+publish_to: none
+
+environment:
+  sdk: ^3.11.0

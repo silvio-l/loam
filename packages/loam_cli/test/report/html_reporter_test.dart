@@ -368,7 +368,7 @@ void main() {
   // -------------------------------------------------------------------------
   // Anti-vocabulary: must not use "Dashboard" or "GUI" in output
   // -------------------------------------------------------------------------
-  group('Anti-vocabulary (internal-notes)', () {
+  group('Anti-vocabulary', () {
     test('output does not contain "Dashboard"', () {
       final output = const HtmlReporter().render(
         _payload(findings: [_finding()]),

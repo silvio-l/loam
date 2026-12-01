@@ -2,11 +2,11 @@ import '../model/finding.dart';
 
 /// Explicit, human-readable version marker for [kGuidanceCorpus].
 ///
-/// Analogous to `kPromptVersion` in `fix_prompt_template.dart` (internal-notes's
+/// Analogous to `kPromptVersion` in `fix_prompt_template.dart` (the
 /// `prompt@ver`, Invariant 5 — reproducibility). Any content change to
 /// [kGuidanceCorpus] (a rewritten, added, or removed guidance text) must bump
 /// this marker to a new version (e.g. `guidance@v2`).
-const String kGuidanceVersion = 'guidance@v2';
+const String kGuidanceVersion = 'guidance@v5';
 
 /// One preventive, agent-addressed recommendation for a fired rule class.
 ///
@@ -85,11 +85,35 @@ const Map<String, String> kGuidanceCorpus = {
       'helper as soon as a function accumulates several nested conditionals '
       'or branches, rather than letting cyclomatic/cognitive complexity grow '
       'to the point where it needs a later refactor.',
+  'app-lockfile-not-committed':
+      'Commit `pubspec.lock` for every app (`publish_to: none`) — never '
+      'gitignore it; it pins the exact versions of every build.',
+  'dependency-git-unpinned':
+      'Pin every `git:` dependency to a full commit SHA or a version tag in '
+      '`ref:` — never leave it on the default branch or a branch name.',
+  'dependency-insecure-source':
+      'Fetch dependencies only over `https://` — never point `hosted:` or '
+      '`git:` at a plaintext `http://` URL.',
+  'dependency-no-constraint':
+      'Give every hosted dependency a version constraint (e.g. `^1.2.3`) — '
+      'never leave it empty or `any`.',
+  'dependency-overrides-in-published':
+      'Keep `dependency_overrides` out of a package you publish — pub ignores '
+      'them for consumers; fix the real constraint or set `publish_to: none`.',
   'hardcoded-secrets':
       'Never write API keys, passwords, or tokens into source as string '
       'literals — read them at runtime (`String.fromEnvironment`, '
       '`Platform.environment`, or a secret store) and rotate any credential '
       'that was ever committed.',
+  'insecure-random':
+      'Generate tokens, passwords, keys and nonces with `Random.secure()`, '
+      'never with `Random()` — the default generator is predictable, so an '
+      'attacker can reproduce its output.',
+  'insecure-tls-callback':
+      'Never make `badCertificateCallback` return `true` for every '
+      'certificate and never call a remote server over `http://` — fix the '
+      'server certificate or pin it (compare host and certificate, return '
+      '`false` otherwise) and use `https://`.',
   'slop-empty-catch':
       'Never leave a `catch` block empty (or comment-only) — log the error, '
       'rethrow it, or handle it explicitly. An empty catch silently swallows '
@@ -121,6 +145,11 @@ const Map<String, String> kGuidanceCorpus = {
       'timers, subscriptions), release in `dispose()` — `dispose()`, '
       '`close()` or `cancel()` — otherwise it keeps listeners and timers '
       'alive after the widget is gone.',
+  'llm-slop':
+      'Before adding a large function or method, make sure it serves a '
+      'concrete purpose: no placeholder logic, redundant boilerplate or '
+      'speculative abstraction — an LLM verdict (cached in '
+      '.loam/verdicts.json) flags code that reads like generic filler.',
   'slop-assertion-free-test':
       'Every `test`/`testWidgets` must assert something — `expect`, '
       '`verify` or `check` on a value the code under test produced. A body '

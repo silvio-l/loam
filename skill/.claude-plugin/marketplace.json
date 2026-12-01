@@ -1,0 +1,11 @@
+{
+  "name": "loam-dev",
+  "owner": { "name": "Silvio Lindstedt" },
+  "plugins": [
+    {
+      "name": "loam",
+      "source": "./",
+      "description": "Drive the loam.dev CLI from an agent and keep the baseline/ratchet gate green."
+    }
+  ]
+}

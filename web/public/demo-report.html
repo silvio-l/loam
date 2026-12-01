@@ -73,6 +73,7 @@ svg { display: block; }
 .brand-mark { width: 1.9rem; height: auto; flex: none; }
 .wordmark { height: 1.05rem; width: auto; }
 .brand:hover .wordmark, .brand:focus-visible .wordmark { opacity: .85; }
+.origin-tag { font-size: 0.75rem; border: 1px solid currentColor; border-radius: 0.25rem; padding: 0 0.35rem; opacity: 0.8; }
 .masthead-kind {
   font: 500 var(--t-label) / 1 var(--font-mono); letter-spacing: var(--track-label);
   text-transform: uppercase; color: var(--dim); padding-left: clamp(.8rem, 2.4vw, 2rem);
@@ -380,8 +381,8 @@ a.rule-id::after { content: " \2197"; }
       <div class="masthead-right">
         <a class="sponsor-link" href="https://github.com/sponsors/silvio-l" target="_blank" rel="noopener" title="Support loam.dev development" data-testid="report-sponsor"><span aria-hidden="true">&#10084;</span> Sponsor</a>
         <div class="chips">
-          <span class="chip">loam 0.1.16</span>
-          <span class="chip chip-ruleset">ruleset@eafc5bf7</span>
+          <span class="chip">loam 0.1.17</span>
+          <span class="chip chip-ruleset">ruleset@b1865861</span>
         </div>
       </div>
     </div>
@@ -390,7 +391,7 @@ a.rule-id::after { content: " \2197"; }
   <section class="hero" aria-labelledby="report-title" data-testid="report-hero">
     <p class="label"><span class="cmd">loam scan --format html</span></p>
     <h1 class="hero-title" id="report-title">shopcart</h1>
-    <p class="hero-lead">3 findings from 3 rules. Select the ones you want fixed and hand the Fix-Prompt to your AI coding agent.</p>
+    <p class="hero-lead">11 findings from 8 rules. Select the ones you want fixed and hand the Fix-Prompt to your AI coding agent.</p>
   </section>
 
   <div class="layout">
@@ -408,19 +409,19 @@ a.rule-id::after { content: " \2197"; }
       </section>
       <section class="card summary-card" aria-labelledby="summary-title">
         <h2 class="card-title" id="summary-title">Summary</h2>
-        <p class="total"><b>3</b> findings</p>
+        <p class="total"><b>11</b> findings</p>
         
         
-        <div class="sev-bar" aria-hidden="true"><span class="seg seg-error" style="flex:0"></span><span class="seg seg-warning" style="flex:3"></span><span class="seg seg-info" style="flex:0"></span></div>
+        <div class="sev-bar" aria-hidden="true"><span class="seg seg-error" style="flex:1"></span><span class="seg seg-warning" style="flex:10"></span><span class="seg seg-info" style="flex:0"></span></div>
         <ul class="sev-legend">
-          <li><span class="dot dot-error" aria-hidden="true"></span> error <b>0</b></li>
-          <li><span class="dot dot-warning" aria-hidden="true"></span> warning <b>3</b></li>
+          <li><span class="dot dot-error" aria-hidden="true"></span> error <b>1</b></li>
+          <li><span class="dot dot-warning" aria-hidden="true"></span> warning <b>10</b></li>
           <li><span class="dot dot-info" aria-hidden="true"></span> info <b>0</b></li>
         </ul>
       </section>
       <section class="card rules-card" aria-labelledby="rules-title" data-testid="report-rule-counts">
         <h2 class="card-title" id="rules-title">By rule</h2>
-        <ul class="rule-counts"><li><span class="rule-name">circular-dependencies</span><b>1</b><span class="rule-bar" aria-hidden="true"><span style="width:100%"></span></span></li><li><span class="rule-name">code-duplicates</span><b>1</b><span class="rule-bar" aria-hidden="true"><span style="width:100%"></span></span></li><li><span class="rule-name">complexity-hotspots</span><b>1</b><span class="rule-bar" aria-hidden="true"><span style="width:100%"></span></span></li></ul>
+        <ul class="rule-counts"><li><span class="rule-name">unused-public-exports</span><b>3</b><span class="rule-bar" aria-hidden="true"><span style="width:100%"></span></span></li><li><span class="rule-name">dependency-no-constraint</span><b>2</b><span class="rule-bar" aria-hidden="true"><span style="width:66%"></span></span></li><li><span class="rule-name">app-lockfile-not-committed</span><b>1</b><span class="rule-bar" aria-hidden="true"><span style="width:33%"></span></span></li><li><span class="rule-name">circular-dependencies</span><b>1</b><span class="rule-bar" aria-hidden="true"><span style="width:33%"></span></span></li><li><span class="rule-name">code-duplicates</span><b>1</b><span class="rule-bar" aria-hidden="true"><span style="width:33%"></span></span></li><li><span class="rule-name">complexity-hotspots</span><b>1</b><span class="rule-bar" aria-hidden="true"><span style="width:33%"></span></span></li><li><span class="rule-name">dependency-git-unpinned</span><b>1</b><span class="rule-bar" aria-hidden="true"><span style="width:33%"></span></span></li><li><span class="rule-name">dependency-insecure-source</span><b>1</b><span class="rule-bar" aria-hidden="true"><span style="width:33%"></span></span></li></ul>
       </section>
     </aside>
 
@@ -475,9 +476,9 @@ a.rule-id::after { content: " \2197"; }
       <section class="card tooling-card" aria-labelledby="toolchain-title">
         <h2 class="card-title" id="toolchain-title">Toolchain</h2>
         <dl class="kv">
-          <div><dt>tool</dt><dd>loam 0.1.16</dd></div>
-          <div><dt>ruleset</dt><dd>ruleset@eafc5bf7</dd></div>
-          <div><dt>files</dt><dd>5 (5 under lib/)</dd></div><div><dt>lines</dt><dd>147</dd></div><div><dt>rules</dt><dd><details class="kv-rules" data-testid="report-rules-run"><summary>20 rules run</summary><p>a11y-form-field-label, a11y-icon-button-label, a11y-image-label, a11y-interactive-semantics, architecture-boundaries, circular-dependencies, code-duplicates, complexity-hotspots, hardcoded-secrets, slop-assertion-free-test, slop-empty-catch, slop-narrative-comment, slop-placeholder-comment, slop-setstate-after-async-gap, slop-tautological-assertion, slop-undisposed-resource, slop-unimplemented-stub, slop-unjustified-ignore, slop-workflow-narration-comment, unused-public-exports</p></details></dd></div>
+          <div><dt>tool</dt><dd>loam 0.1.17</dd></div>
+          <div><dt>ruleset</dt><dd>ruleset@b1865861</dd></div>
+          <div><dt>files</dt><dd>5 (5 under lib/)</dd></div><div><dt>lines</dt><dd>147</dd></div><div><dt>rules</dt><dd><details class="kv-rules" data-testid="report-rules-run"><summary>27 rules run</summary><p>a11y-form-field-label, a11y-icon-button-label, a11y-image-label, a11y-interactive-semantics, app-lockfile-not-committed, architecture-boundaries, circular-dependencies, code-duplicates, complexity-hotspots, dependency-git-unpinned, dependency-insecure-source, dependency-no-constraint, dependency-overrides-in-published, hardcoded-secrets, insecure-random, insecure-tls-callback, slop-assertion-free-test, slop-empty-catch, slop-narrative-comment, slop-placeholder-comment, slop-setstate-after-async-gap, slop-tautological-assertion, slop-undisposed-resource, slop-unimplemented-stub, slop-unjustified-ignore, slop-workflow-narration-comment, unused-public-exports</p></details></dd></div>
           <div><dt>report</dt><dd>self-contained &middot; offline</dd></div>
         </dl>
       </section>
@@ -487,10 +488,10 @@ a.rule-id::after { content: " \2197"; }
     <div class="card recommendations-card">
       <div class="prompt-head">
         <h2 class="card-title">Preventive recommendations</h2>
-        <span class="chip chip-prompt">guidance@v2</span>
+        <span class="chip chip-prompt">guidance@v5</span>
       </div>
       <p class="card-meta">Agent: propose the recommendations below to your user for their persistent instructions (e.g. CLAUDE.md) &mdash; loam.dev does not write to user instructions itself.</p>
-      <ul class="rec-list"><li class="rec-item"><span class="rec-rule">circular-dependencies</span><span class="rec-guidance">Keep first-party imports flowing one way between libraries — before adding a new cross-file import, check whether it would close a cycle with an existing import chain, and extract a shared abstraction instead of adding a back-reference.</span></li><li class="rec-item"><span class="rec-rule">code-duplicates</span><span class="rec-guidance">Before pasting a block of logic into a second location, extract it into a shared function/widget/mixin first — duplicated implementation logic drifts out of sync the moment one copy gets fixed and the other does not.</span></li><li class="rec-item"><span class="rec-rule">complexity-hotspots</span><span class="rec-guidance">Keep functions small and single-purpose as you write them: extract a helper as soon as a function accumulates several nested conditionals or branches, rather than letting cyclomatic/cognitive complexity grow to the point where it needs a later refactor.</span></li></ul>
+      <ul class="rec-list"><li class="rec-item"><span class="rec-rule">app-lockfile-not-committed</span><span class="rec-guidance">Commit `pubspec.lock` for every app (`publish_to: none`) — never gitignore it; it pins the exact versions of every build.</span></li><li class="rec-item"><span class="rec-rule">circular-dependencies</span><span class="rec-guidance">Keep first-party imports flowing one way between libraries — before adding a new cross-file import, check whether it would close a cycle with an existing import chain, and extract a shared abstraction instead of adding a back-reference.</span></li><li class="rec-item"><span class="rec-rule">code-duplicates</span><span class="rec-guidance">Before pasting a block of logic into a second location, extract it into a shared function/widget/mixin first — duplicated implementation logic drifts out of sync the moment one copy gets fixed and the other does not.</span></li><li class="rec-item"><span class="rec-rule">complexity-hotspots</span><span class="rec-guidance">Keep functions small and single-purpose as you write them: extract a helper as soon as a function accumulates several nested conditionals or branches, rather than letting cyclomatic/cognitive complexity grow to the point where it needs a later refactor.</span></li><li class="rec-item"><span class="rec-rule">dependency-git-unpinned</span><span class="rec-guidance">Pin every `git:` dependency to a full commit SHA or a version tag in `ref:` — never leave it on the default branch or a branch name.</span></li><li class="rec-item"><span class="rec-rule">dependency-insecure-source</span><span class="rec-guidance">Fetch dependencies only over `https://` — never point `hosted:` or `git:` at a plaintext `http://` URL.</span></li><li class="rec-item"><span class="rec-rule">dependency-no-constraint</span><span class="rec-guidance">Give every hosted dependency a version constraint (e.g. `^1.2.3`) — never leave it empty or `any`.</span></li><li class="rec-item"><span class="rec-rule">unused-public-exports</span><span class="rec-guidance">Before adding a new public top-level declaration under `lib/`, make sure something actually references it (or it is a deliberate package export) — unused public exports accumulate as dead surface area that nobody notices until it goes stale.</span></li></ul>
     </div>
   </section>
   <footer class="appfoot">
@@ -514,9 +515,20 @@ a.rule-id::after { content: " \2197"; }
 <script type="application/json" id="loam-data">
 {
   "tool": "loam",
-  "toolVersion": "0.1.16",
-  "ruleset": "ruleset@eafc5bf7",
+  "toolVersion": "0.1.17",
+  "ruleset": "ruleset@b1865861",
   "findings": [
+    {
+      "ruleId": "unused-public-exports",
+      "severity": "warning",
+      "filePath": "lib/models/order.dart",
+      "line": 12,
+      "column": null,
+      "message": "unused public method `describe`",
+      "fingerprint": "7836e85b1ae41012",
+      "origin": "loam",
+      "remedy": "No reference to `describe` exists anywhere in this package. Make it private (prefix with `_`) or delete it. If it is intentionally part of a published package's public API, that is the one legitimate exception — keep it and suppress with `// loam-ignore: unused-public-exports`, but only after confirming an external consumer actually imports it."
+    },
     {
       "ruleId": "circular-dependencies",
       "severity": "warning",
@@ -525,7 +537,30 @@ a.rule-id::after { content: " \2197"; }
       "column": null,
       "message": "circular dependency [kind=bidirectional-cycle] between: lib/services/cart_service.dart, lib/services/checkout_service.dart",
       "fingerprint": "864c044385133b2a",
+      "origin": "loam",
       "remedy": "This is a real import cycle, not an artifact of a Platform.isX or strategy/factory pattern — runtime dispatch does not require these imports to form a loop. Break it by extracting the shared abstraction (the abstract interface/base class that the members import from each other) into its own file, so every import flows in one direction only. Verify with a fresh scan: the cycle must disappear, not merely shrink."
+    },
+    {
+      "ruleId": "unused-public-exports",
+      "severity": "warning",
+      "filePath": "lib/services/cart_service.dart",
+      "line": 11,
+      "column": null,
+      "message": "unused public method `place`",
+      "fingerprint": "eff0a50ffbc2ee1f",
+      "origin": "loam",
+      "remedy": "No reference to `place` exists anywhere in this package. Make it private (prefix with `_`) or delete it. If it is intentionally part of a published package's public API, that is the one legitimate exception — keep it and suppress with `// loam-ignore: unused-public-exports`, but only after confirming an external consumer actually imports it."
+    },
+    {
+      "ruleId": "unused-public-exports",
+      "severity": "warning",
+      "filePath": "lib/services/checkout_service.dart",
+      "line": 7,
+      "column": null,
+      "message": "unused public field `boundCart`",
+      "fingerprint": "6de3a2c0e6d0443a",
+      "origin": "loam",
+      "remedy": "No reference to `boundCart` exists anywhere in this package. Make it private (prefix with `_`) or delete it. If it is intentionally part of a published package's public API, that is the one legitimate exception — keep it and suppress with `// loam-ignore: unused-public-exports`, but only after confirming an external consumer actually imports it."
     },
     {
       "ruleId": "code-duplicates",
@@ -535,6 +570,7 @@ a.rule-id::after { content: " \2197"; }
       "column": null,
       "message": "2 occurrences of duplicated block (59 tokens): lib/services/order_notifier.dart:9, lib/services/order_notifier.dart:22",
       "fingerprint": "55e71932f590ea6d",
+      "origin": "loam",
       "remedy": "Extract the duplicated block into a shared function or method that all callers import, then replace each copy with a call to that shared helper. Verify with a fresh scan: the finding must disappear, not merely shrink."
     },
     {
@@ -545,7 +581,63 @@ a.rule-id::after { content: " \2197"; }
       "column": null,
       "message": "PricingEngine.discountFor [kind=logic]: cyclomatic=27, cognitive=39 (cyclomatic 27 > 20, cognitive 39 > 30)",
       "fingerprint": "686484000d999f72",
+      "origin": "loam",
       "remedy": "This is real control-flow complexity. Decompose it: extract the independent branches/steps into well-named helper methods, replace nested conditionals with early returns or guard clauses, and lift distinct responsibilities into separate functions."
+    },
+    {
+      "ruleId": "app-lockfile-not-committed",
+      "severity": "warning",
+      "filePath": "pubspec.yaml",
+      "line": 1,
+      "column": 1,
+      "message": "This app (`publish_to: none`) has no `pubspec.lock` — builds are not reproducible.",
+      "fingerprint": "2e637cd5f853fb0e",
+      "origin": "loam",
+      "remedy": "Run `dart pub get` and commit the generated `pubspec.lock`."
+    },
+    {
+      "ruleId": "dependency-no-constraint",
+      "severity": "warning",
+      "filePath": "pubspec.yaml",
+      "line": 7,
+      "column": 3,
+      "message": "`http_helper` in `dependencies` has the constraint `any` — every release, including a compromised one, is accepted.",
+      "fingerprint": "6489a0422b51cab1",
+      "origin": "loam",
+      "remedy": "Pin a caret range (e.g. `^1.2.3`) for `http_helper` and commit `pubspec.lock` for applications."
+    },
+    {
+      "ruleId": "dependency-git-unpinned",
+      "severity": "warning",
+      "filePath": "pubspec.yaml",
+      "line": 8,
+      "column": 3,
+      "message": "git dependency `shared_models` in `dependencies` has no `ref` — the resolved code changes whenever the branch moves.",
+      "fingerprint": "a72cf774cdce0073",
+      "origin": "loam",
+      "remedy": "Set `ref:` to a full 40-character commit SHA or a version tag (e.g. `v1.2.3`)."
+    },
+    {
+      "ruleId": "dependency-no-constraint",
+      "severity": "warning",
+      "filePath": "pubspec.yaml",
+      "line": 11,
+      "column": 3,
+      "message": "`legacy_sync` in `dependencies` has no version constraint — every release, including a compromised one, is accepted.",
+      "fingerprint": "731c5f0fb8a4e132",
+      "origin": "loam",
+      "remedy": "Pin a caret range (e.g. `^1.2.3`) for `legacy_sync` and commit `pubspec.lock` for applications."
+    },
+    {
+      "ruleId": "dependency-insecure-source",
+      "severity": "error",
+      "filePath": "pubspec.yaml",
+      "line": 11,
+      "column": 3,
+      "message": "`legacy_sync` in `dependencies` is fetched over plaintext `http://` — the download can be tampered with in transit.",
+      "fingerprint": "9940e02d287d3c79",
+      "origin": "loam",
+      "remedy": "Use an `https://` URL for the hosted source."
     }
   ]
 }
@@ -719,6 +811,7 @@ For each finding, the rule ID, file location, message, and a fix hint are provid
              + '<span class="badge badge-' + escHtml(f.severity) + '">' + escHtml(f.severity) + '</span>'
              + '<code class="loc">' + escHtml(loc) + '</code>'
              + '<a class="rule-id" href="https://getloam.dev/rules#' + encodeURIComponent(f.ruleId) + '" target="_blank" rel="noopener" data-testid="report-rule-link" title="Open rule reference on getloam.dev">' + escHtml(f.ruleId) + '</a>'
+             + (f.origin && f.origin !== 'loam' ? '<span class="origin-tag" data-testid="report-origin">' + escHtml(f.origin) + '</span>' : '')
              + '</div>'
              + '<p class="msg">' + escHtml(f.message) + '</p>'
              + remedyHtml(f)

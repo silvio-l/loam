@@ -3,6 +3,10 @@ import 'dart:io';
 
 import 'package:args/args.dart';
 import 'package:args/command_runner.dart';
+import 'package:loam/src/adapters/finding_adapter.dart';
+import 'package:loam/src/adapters/sarif_adapter.dart';
+import 'package:loam/src/analyzer_diagnostics/analyzer_integration.dart'
+    show AnalyzerAdapter;
 import 'package:loam/src/architecture/layer_detector.dart';
 import 'package:loam/src/baseline/baseline_engine.dart';
 import 'package:loam/src/changed/changed_files.dart';
@@ -14,6 +18,13 @@ import 'package:loam/src/config/config_loader.dart';
 import 'package:loam/src/config/config_scaffold.dart';
 import 'package:loam/src/config/loam_config.dart' show LoamConfig;
 import 'package:loam/src/gate/gate_engine.dart';
+import 'package:loam/src/gate/gate_summary.dart';
+import 'package:loam/src/llm/command_provider.dart';
+import 'package:loam/src/llm/llm_provider.dart' show VerdictRequest;
+import 'package:loam/src/llm/slop_prompt.dart' show slopPromptVersion;
+import 'package:loam/src/llm/verdict.dart' show VerdictFormatException;
+import 'package:loam/src/llm/verdict_cache.dart';
+import 'package:loam/src/llm/verdict_exchange.dart';
 import 'package:loam/src/loader/project_loader.dart';
 import 'package:loam/src/loader/sdk_locator.dart';
 import 'package:loam/src/model/finding.dart';
@@ -24,6 +35,7 @@ import 'package:loam/src/report/browser_launcher.dart';
 import 'package:loam/src/report/html_reporter.dart';
 import 'package:loam/src/report/reporter.dart';
 import 'package:loam/src/report/reporter_dispatch.dart';
+import 'package:loam/src/rules/llm_slop_rule.dart' show LlmSlopRule;
 import 'package:loam/src/rules/rule_profile.dart';
 import 'package:loam/src/runner/analysis_runner.dart';
 import 'package:loam/src/timing/phase_timer.dart';
@@ -396,6 +408,13 @@ class ScanCommand extends LoamCommand {
             'Exclude accessibility-category rules from this scan. '
             'CLI override for `a11y: false` in loam.yaml. '
             'Use `loam a11y` to run accessibility checks in isolation.',
+      )
+      ..addFlag(
+        'no-analyzer',
+        negatable: false,
+        help:
+            'Do not import the SDK analyzer diagnostics (`dart analyze`). '
+            'CLI override for `analyzer:` in loam.yaml.',
       );
     addChangedOptions(argParser);
   }
@@ -441,14 +460,7 @@ class ScanCommand extends LoamCommand {
     // Precedence: --no-a11y (CLI) > a11y: false (loam.yaml) > default (on).
     final noA11y = argResults?.flag('no-a11y') ?? false;
     final config = noA11y && yamlConfig.includeA11y
-        ? LoamConfig(
-            ruleToggles: yamlConfig.ruleToggles,
-            ignoreGlobs: yamlConfig.ignoreGlobs,
-            sourceDirs: yamlConfig.sourceDirs,
-            updateCheck: yamlConfig.updateCheck,
-            includeA11y: false,
-            cache: yamlConfig.cache,
-          )
+        ? yamlConfig.copyWith(includeA11y: false)
         : yamlConfig;
 
     // Progress setup — shared seam (LoamCommand.resolveProgress), wired
@@ -481,11 +493,16 @@ class ScanCommand extends LoamCommand {
 
       // Outcome via shared load result — same as before, just no second load.
       // Pass the progress sink so the analysis phase is tracked.
-      outcome = AnalysisRunner(
+      final htmlRunner = AnalysisRunner(
         config: config,
+        adapters: _findingAdapters(argResults, config),
         progressSink: progressSink,
         analyzerCacheDirectory: _analyzerCacheFor(root, config),
-      ).analyzeWithLoadResult(root, loadResult);
+      );
+      outcome = await htmlRunner.withAdapterFindings(
+        root,
+        htmlRunner.analyzeWithLoadResult(root, loadResult),
+      );
 
       // Health-Score sidecar: same collector as `loam health` (AC3 — no drift).
       final functions = const FunctionComplexityCollector().collect(
@@ -506,6 +523,7 @@ class ScanCommand extends LoamCommand {
       // phases internally, forwarding the progress sink to ProjectLoader.
       outcome = await AnalysisRunner(
         config: config,
+        adapters: _findingAdapters(argResults, config),
         progressSink: progressSink,
         analyzerCacheDirectory: _analyzerCacheFor(projectRoot, config),
       ).analyze(projectRoot);
@@ -540,7 +558,10 @@ class ScanCommand extends LoamCommand {
     final payload = ReportPayload(
       findings: outcome.findings,
       projectRoot: projectRoot,
-      rulesetVersion: AnalysisRunner.rulesetVersionForConfig(config),
+      rulesetVersion: AnalysisRunner.rulesetVersionForConfig(
+        config,
+        includeAnalyzer: _analyzerOn(argResults, config),
+      ),
       toolVersion: loamVersion,
       isTty: stdout.hasTerminal,
       maxFindings: maxFindings,
@@ -587,6 +608,13 @@ class ScanCommand extends LoamCommand {
 class _WatchCommand extends LoamCommand {
   _WatchCommand() {
     argParser
+      ..addFlag(
+        'no-analyzer',
+        negatable: false,
+        help:
+            'Do not import the SDK analyzer diagnostics (`dart analyze`). '
+            'CLI override for `analyzer:` in loam.yaml.',
+      )
       ..addOption(
         'project-root',
         abbr: 'p',
@@ -650,6 +678,7 @@ class _WatchCommand extends LoamCommand {
       final config = await _loadConfig(projectRoot);
       final outcome = await AnalysisRunner(
         config: config,
+        adapters: _findingAdapters(argResults, config),
         analyzerCacheDirectory: _analyzerCacheFor(projectRoot, config),
       ).analyze(projectRoot);
       return outcome.findings;
@@ -661,7 +690,10 @@ class _WatchCommand extends LoamCommand {
         ReportPayload(
           findings: findings,
           projectRoot: projectRoot,
-          rulesetVersion: AnalysisRunner.rulesetVersionForConfig(config),
+          rulesetVersion: AnalysisRunner.rulesetVersionForConfig(
+            config,
+            includeAnalyzer: _analyzerOn(argResults, config),
+          ),
           toolVersion: loamVersion,
           isTty: stdout.hasTerminal,
           sourceDirs: config.sourceDirs,
@@ -855,6 +887,13 @@ class _GateCommand extends LoamCommand {
   _GateCommand() {
     argParser
       ..addFlag(
+        'no-analyzer',
+        negatable: false,
+        help:
+            'Do not import the SDK analyzer diagnostics (`dart analyze`). '
+            'CLI override for `analyzer:` in loam.yaml.',
+      )
+      ..addFlag(
         'absolute',
         negatable: false,
         help:
@@ -869,6 +908,16 @@ class _GateCommand extends LoamCommand {
             'occur) turn the gate red. Overrides `strict_baseline` in '
             'loam.yaml; default off — stale entries are only reported. '
             'Clean up with `loam baseline --prune`.',
+      )
+      ..addFlag(
+        'llm',
+        negatable: false,
+        help:
+            'Also run the opt-in llm-slop rule over the checked-in verdict '
+            'cache (.loam/verdicts.json). Never calls a model; code without a '
+            'verdict is reported as open and does not fail the gate. A '
+            'prompt version that differs from baseline.json is treated like a '
+            'ruleset change (refresh with `loam baseline --write --llm`).',
       )
       ..addOption(
         'profile',
@@ -969,6 +1018,12 @@ class _GateCommand extends LoamCommand {
     // off automatically under CI.
     final progressSink = resolveProgress().sink;
 
+    VerdictCache? llmCache;
+    if (argResults?.flag('llm') ?? false) {
+      llmCache = _loadLlmCache(projectRoot, name);
+      if (llmCache == null) return 65; // EX_DATAERR
+    }
+
     if (absoluteMode) {
       return _runAbsolute(
         projectRoot,
@@ -977,6 +1032,7 @@ class _GateCommand extends LoamCommand {
         progressSink,
         changedFiles,
         profile,
+        llmCache,
       );
     }
     final strictBaseline = (argResults?.wasParsed('strict-baseline') ?? false)
@@ -990,6 +1046,7 @@ class _GateCommand extends LoamCommand {
       changedFiles,
       profile,
       strictBaseline,
+      llmCache,
     );
   }
 
@@ -1011,12 +1068,16 @@ class _GateCommand extends LoamCommand {
     ProgressSink progressSink,
     Set<String>? changedFiles,
     RuleProfile profile,
+    VerdictCache? llmCache,
   ) async {
     final outcome = await AnalysisRunner(
       config: config,
+      adapters: _findingAdapters(argResults, config),
       progressSink: progressSink,
       analyzerCacheDirectory: _analyzerCacheFor(projectRoot, config),
+      verdictCache: llmCache,
     ).analyze(projectRoot);
+    _reportOpenVerdicts(outcome.openRequests);
     var findings = outcome.findings;
     if (changedFiles != null) {
       findings = filterFindingsToFiles(findings, changedFiles);
@@ -1032,7 +1093,10 @@ class _GateCommand extends LoamCommand {
       final payload = ReportPayload(
         findings: findings,
         projectRoot: projectRoot,
-        rulesetVersion: AnalysisRunner.rulesetVersionForConfig(config),
+        rulesetVersion: AnalysisRunner.rulesetVersionForConfig(
+          config,
+          includeAnalyzer: _analyzerOn(argResults, config),
+        ),
         toolVersion: loamVersion,
         isTty: stdout.hasTerminal,
         maxFindings: maxFindings,
@@ -1049,10 +1113,12 @@ class _GateCommand extends LoamCommand {
     }
 
     // Gate-summary line comes exclusively from GateEngine (pure renderer, ADR 0001).
-    final count = result.newCount;
     _noteSink(format).writeln(
-      'loam gate --absolute: $count finding${count == 1 ? '' : 's'} '
-      '— ${result.passed ? 'grün' : 'rot'}.',
+      absoluteSummaryLine(
+        result.newCount,
+        result.passed,
+        currentSummaryLanguage(),
+      ),
     );
     _writeAdvisory(result, profile);
 
@@ -1073,6 +1139,7 @@ class _GateCommand extends LoamCommand {
     Set<String>? changedFiles,
     RuleProfile profile,
     bool strictBaseline,
+    VerdictCache? llmCache,
   ) async {
     final engine = BaselineEngine(projectRoot: projectRoot);
 
@@ -1090,7 +1157,10 @@ class _GateCommand extends LoamCommand {
     }
 
     // AC4: rulesetVersion mismatch → warning on stderr, diff continues normally.
-    final currentVersion = AnalysisRunner.rulesetVersionForConfig(config);
+    final currentVersion = AnalysisRunner.rulesetVersionForConfig(
+      config,
+      includeAnalyzer: _analyzerOn(argResults, config),
+    );
     final rulesetChanged = baseline.rulesetVersion != currentVersion;
     if (rulesetChanged) {
       stderr.writeln(
@@ -1098,6 +1168,22 @@ class _GateCommand extends LoamCommand {
         '(${baseline.rulesetVersion}) differs from current '
         '($currentVersion). '
         'Consider refreshing with `loam baseline --update`.',
+      );
+    }
+
+    // The prompt version is part of the baseline identity once the LLM rule
+    // runs: a different one changes which code counts as slop, exactly like a
+    // ruleset change (warning + explanation, deliberate refresh).
+    final promptChanged = promptVersionDrifted(
+      baseline.promptVersion,
+      llmCache?.promptVersion,
+    );
+    if (promptChanged) {
+      stderr.writeln(
+        'loam gate: warning — baseline promptVersion '
+        '(${baseline.promptVersion ?? 'none'}) differs from current '
+        '(${llmCache!.promptVersion}). '
+        'Consider refreshing with `loam baseline --write --llm`.',
       );
     }
 
@@ -1111,14 +1197,24 @@ class _GateCommand extends LoamCommand {
 
     final outcome = await AnalysisRunner(
       config: config,
+      adapters: _findingAdapters(argResults, config),
       progressSink: progressSink,
       analyzerCacheDirectory: _analyzerCacheFor(projectRoot, config),
+      verdictCache: llmCache,
     ).analyze(projectRoot);
+    _reportOpenVerdicts(outcome.openRequests);
     var findings = outcome.findings;
     // Diff against the baseline over the whole project, then narrow both the
     // diff and the rendered findings to the selected files (see
     // scopeDiffToFiles for why the order matters).
-    var diff = engine.diff(findings, baseline);
+    var diff = engine.diff(
+      findings,
+      _comparableBaseline(
+        baseline,
+        llm: llmCache != null,
+        pendingFingerprints: outcome.pendingFingerprints,
+      ),
+    );
     if (changedFiles != null) {
       diff = scopeDiffToFiles(diff, changedFiles);
       findings = filterFindingsToFiles(findings, changedFiles);
@@ -1137,7 +1233,10 @@ class _GateCommand extends LoamCommand {
       final payload = ReportPayload(
         findings: findings,
         projectRoot: projectRoot,
-        rulesetVersion: AnalysisRunner.rulesetVersionForConfig(config),
+        rulesetVersion: AnalysisRunner.rulesetVersionForConfig(
+          config,
+          includeAnalyzer: _analyzerOn(argResults, config),
+        ),
         toolVersion: loamVersion,
         isTty: stdout.hasTerminal,
         maxFindings: maxFindings,
@@ -1165,14 +1264,17 @@ class _GateCommand extends LoamCommand {
         'may come from changed rules (for example after a loam update), not '
         'from your code. Review them, then run `loam baseline --update`.',
       );
+    } else if (promptChanged && !result.passed) {
+      stderr.writeln(
+        'loam gate: the prompt version differs from the baseline, so new '
+        'llm-slop findings may come from the changed prompt, not from your '
+        'code. Review them, then run `loam baseline --write --llm`.',
+      );
     }
 
-    _noteSink(format).writeln(
-      'loam gate: ${result.newCount} neu, '
-      '${result.keptCount} eingefroren, '
-      '${result.fixedCount} gefixt '
-      '— ${result.passed ? 'grün' : 'rot'}.',
-    );
+    _noteSink(
+      format,
+    ).writeln(ratchetSummaryLine(result, currentSummaryLanguage()));
     _writeAdvisory(result, profile);
 
     // Stale baseline entries (the "gefixt" count): name them per rule so a fix
@@ -1222,6 +1324,37 @@ class _SlopCommand extends LoamCommand {
           'Defaults to the current working directory.',
       defaultsTo: null,
     );
+    argParser
+      ..addFlag(
+        'llm',
+        negatable: false,
+        help:
+            'Also run the llm-slop rule over cached LLM verdicts '
+            '(.loam/verdicts.json). Candidates without a verdict are written '
+            'to .loam/llm-requests.json for the agent to answer; loam itself '
+            'never calls a model.',
+      )
+      ..addOption(
+        'answers',
+        valueHelp: 'file',
+        help:
+            'With --llm: take the agent\'s answers from <file> '
+            '({"verdicts": {"<key>": {"score": 0.0-1.0, "label": "slop"|"ok"}}}), '
+            'validate them against the open requests and store them in '
+            '.loam/verdicts.json. Invalid answers are rejected as a whole '
+            '(exit 64).',
+      )
+      ..addOption(
+        'llm-command',
+        valueHelp: 'cmd',
+        help:
+            'With --llm: opt-in headless mode. Runs <cmd> once per open '
+            'request (prompt and code on stdin) and reads one JSON verdict '
+            '({"score": 0.0-1.0, "label": "slop"|"ok"}) from stdout; valid '
+            'verdicts are stored in .loam/verdicts.json. Failed requests stay '
+            'open. Also configurable as llm_command in loam.yaml. No built-in '
+            'provider, no default.',
+      );
   }
 
   @override
@@ -1235,8 +1368,90 @@ class _SlopCommand extends LoamCommand {
       '(defaults to the current directory). '
       '-p/--project-root overrides [path] when both are given.';
 
+  /// Resolves the opt-in `--llm-command` (option over `llm_command` from
+  /// loam.yaml). [error] carries a usage message; [command] stays null when
+  /// no command is configured.
+  ({String? command, String? error}) _resolveLlmCommand(
+    String? configured, {
+    required bool useLlm,
+  }) {
+    final given = argResults!['llm-command'] as String?;
+    if (given == null) return (command: configured, error: null);
+    if (given.trim().isEmpty) {
+      return (command: null, error: '--llm-command must not be empty.');
+    }
+    if (!useLlm) {
+      return (command: null, error: '--llm-command requires --llm.');
+    }
+    return (command: given.trim(), error: null);
+  }
+
+  /// Validates the `--answers` file against the open requests and stores the
+  /// verdicts. Nothing is stored when any answer is invalid ([exitCode] 64).
+  Future<({AnalysisOutcome? outcome, int? exitCode})> _applyAnswers(
+    String answersPath,
+    AnalysisOutcome outcome,
+    VerdictCache verdicts,
+    String projectRoot,
+    Future<AnalysisOutcome> Function() reanalyze,
+  ) async {
+    final answersFile = File(answersPath);
+    if (!answersFile.existsSync()) {
+      stderr.writeln('loam slop: answers file not found: $answersPath');
+      return (outcome: null, exitCode: 64); // EX_USAGE
+    }
+    final validation = validateAnswers(
+      answersFile.readAsStringSync(),
+      outcome.openRequests,
+    );
+    if (!validation.isValid) {
+      stderr.writeln('loam slop: answers rejected, nothing was stored:');
+      for (final error in validation.errors) {
+        stderr.writeln('  - $error');
+      }
+      return (outcome: null, exitCode: 64); // EX_USAGE
+    }
+    for (final request in outcome.openRequests) {
+      final verdict = validation.verdicts[request.key];
+      if (verdict != null) verdicts.put(request.code, verdict);
+    }
+    verdicts.save(projectRoot);
+    stderr.writeln(
+      'loam slop: stored ${validation.verdicts.length} verdict(s) in '
+      '${VerdictCache.relativePath}.',
+    );
+    return (outcome: await reanalyze(), exitCode: null);
+  }
+
+  /// Runs [command] once per open request, stores the valid verdicts and
+  /// re-analyses when at least one was stored. Failed requests stay open.
+  Future<AnalysisOutcome> _answerViaCommand(
+    String command,
+    AnalysisOutcome outcome,
+    VerdictCache verdicts,
+    String projectRoot,
+    Future<AnalysisOutcome> Function() reanalyze,
+  ) async {
+    final open = outcome.openRequests;
+    if (open.isEmpty) return outcome;
+    final answered = await CommandLlmProvider(
+      command,
+      onProblem: (m) => stderr.writeln('loam slop: $m'),
+    ).judge(open);
+    if (answered.isEmpty) return outcome;
+    for (final request in open) {
+      final verdict = answered[request.key];
+      if (verdict != null) verdicts.put(request.code, verdict);
+    }
+    verdicts.save(projectRoot);
+    stderr.writeln(
+      'loam slop: stored ${answered.length} of ${open.length} verdict(s) '
+      'from --llm-command in ${VerdictCache.relativePath}.',
+    );
+    return reanalyze();
+  }
+
   @override
-  // loam-ignore: code-duplicates – per-command boilerplate shared with _A11yCommand; each command's run() body is self-contained so that readers understand the command without jumping across the file.
   Future<int> run() async {
     // Resolve project root via shared resolver (positional or --project-root).
     final rootResult = TargetRootResolver.resolve(argResults);
@@ -1264,13 +1479,75 @@ class _SlopCommand extends LoamCommand {
     // Progress setup — shared seam (LoamCommand.resolveProgress).
     final progressSink = resolveProgress().sink;
 
+    final useLlm = argResults!['llm'] as bool;
+    final answersPath = argResults!['answers'] as String?;
+    if (answersPath != null && !useLlm) {
+      stderr.writeln('--answers requires --llm.');
+      return 64; // EX_USAGE
+    }
+    final llmCommand = _resolveLlmCommand(config.llmCommand, useLlm: useLlm);
+    if (llmCommand.error != null) {
+      stderr.writeln(llmCommand.error);
+      return 64; // EX_USAGE
+    }
+    final VerdictCache? verdicts;
+    try {
+      verdicts = useLlm ? VerdictCache.load(projectRoot) : null;
+    } on VerdictFormatException catch (e) {
+      stderr.writeln('loam slop: ${VerdictCache.relativePath}: ${e.message}');
+      return 65; // EX_DATAERR
+    }
+
     // Run with slop-category filter only.
-    final outcome = await AnalysisRunner(
+    AnalysisRunner runner() => AnalysisRunner(
       config: config,
       categoryFilter: RuleCategory.slop,
       progressSink: progressSink,
       analyzerCacheDirectory: _analyzerCacheFor(projectRoot, config),
-    ).analyze(projectRoot);
+      verdictCache: verdicts,
+    );
+    var outcome = await runner().analyze(projectRoot);
+
+    if (answersPath != null) {
+      final applied = await _applyAnswers(
+        answersPath,
+        outcome,
+        verdicts!,
+        projectRoot,
+        () => runner().analyze(projectRoot),
+      );
+      if (applied.exitCode != null) return applied.exitCode!;
+      outcome = applied.outcome!;
+    }
+
+    if (useLlm && llmCommand.command != null) {
+      outcome = await _answerViaCommand(
+        llmCommand.command!,
+        outcome,
+        verdicts!,
+        projectRoot,
+        () => runner().analyze(projectRoot),
+      );
+    }
+
+    String? requestsFile;
+    if (useLlm) {
+      final file = File('$projectRoot/$llmRequestsRelativePath');
+      if (outcome.openRequests.isEmpty) {
+        if (file.existsSync()) file.deleteSync();
+      } else {
+        file.parent.createSync(recursive: true);
+        file.writeAsStringSync(renderLlmRequests(outcome.openRequests));
+        requestsFile = llmRequestsRelativePath;
+        stderr.writeln(
+          'loam slop: ${outcome.openRequests.length} open LLM request(s) '
+          'written to $llmRequestsRelativePath. Judge each "code" with the '
+          'given "prompt", write {"verdicts": {"<key>": {"score": 0.0-1.0, '
+          '"label": "slop"|"ok"}}} to a file and run: '
+          'loam slop --llm --answers <file>',
+        );
+      }
+    }
 
     // Diagnostic line for human-readable output.
     if (format == 'human') {
@@ -1283,6 +1560,7 @@ class _SlopCommand extends LoamCommand {
       rulesetVersion: AnalysisRunner.rulesetVersionForCategory(
         RuleCategory.slop,
         config,
+        includeLlm: useLlm,
       ),
       toolVersion: loamVersion,
       isTty: stdout.hasTerminal,
@@ -1291,6 +1569,8 @@ class _SlopCommand extends LoamCommand {
       stats: outcome.stats,
       sourceDirs: config.sourceDirs,
       recommendations: const RecommendationEngine().recommend(outcome.findings),
+      llmOpenRequests: useLlm ? outcome.openRequests.length : null,
+      llmRequestsFile: requestsFile,
     );
 
     await _emitReport(
@@ -1501,6 +1781,56 @@ class _FixCommand extends LoamCommand {
       notImplemented('apply mechanical fixes for auto-fixable findings');
 }
 
+/// Loads the checked-in verdict cache for `--llm`; prints the reason and
+/// returns `null` when it is corrupt (the caller then stops with 65).
+VerdictCache? _loadLlmCache(String projectRoot, String commandName) {
+  try {
+    return VerdictCache.load(projectRoot);
+  } on VerdictFormatException catch (e) {
+    stderr.writeln('loam $commandName: ${e.message} (.loam/verdicts.json).');
+    return null;
+  }
+}
+
+/// The part of [baseline] this run can judge. Without the LLM layer ([llm]
+/// false) llm-slop entries cannot be matched; with it, entries whose code has
+/// no cached verdict ([pendingFingerprints]) are undecided. Both are left out
+/// so they neither count as fixed/stale (strict-baseline, prune) nor change
+/// the gate.
+Baseline _comparableBaseline(
+  Baseline baseline, {
+  required bool llm,
+  required Set<String> pendingFingerprints,
+}) {
+  bool undecided(BaselineFinding f) => llm
+      ? f.ruleId == LlmSlopRule.ruleIdStatic &&
+            pendingFingerprints.contains(f.fingerprint)
+      : AnalysisRunner.optInRuleIds.contains(f.ruleId);
+  if (!baseline.findings.any(undecided)) return baseline;
+  return Baseline(
+    schemaVersion: baseline.schemaVersion,
+    rulesetVersion: baseline.rulesetVersion,
+    promptVersion: baseline.promptVersion,
+    fingerprintScheme: baseline.fingerprintScheme,
+    findings: [
+      for (final f in baseline.findings)
+        if (!undecided(f)) f,
+    ],
+  );
+}
+
+/// Names the open verdict requests (no verdict yet) on stderr. Never part of
+/// the gate decision (ADR-0009).
+void _reportOpenVerdicts(List<VerdictRequest> open) {
+  final n = {for (final r in open) r.key}.length;
+  if (n == 0) return;
+  stderr.writeln(
+    'loam gate: $n open verdict request${n == 1 ? '' : 's'} (code without a '
+    'cached verdict) — not a finding, the gate is unaffected. Have the agent '
+    'session answer them and check in .loam/verdicts.json.',
+  );
+}
+
 /// Writes/updates the baseline — the bridge between the full audit and the
 /// ratchet gate (see PRD D10 / ADR-0003). With no flag it shows the current
 /// baseline; `--write` freezes the current findings as the accepted state;
@@ -1508,6 +1838,13 @@ class _FixCommand extends LoamCommand {
 class _BaselineCommand extends LoamCommand {
   _BaselineCommand() {
     argParser
+      ..addFlag(
+        'no-analyzer',
+        negatable: false,
+        help:
+            'Do not import the SDK analyzer diagnostics (`dart analyze`). '
+            'CLI override for `analyzer:` in loam.yaml.',
+      )
       ..addFlag(
         'write',
         negatable: false,
@@ -1521,6 +1858,13 @@ class _BaselineCommand extends LoamCommand {
         help:
             'Refresh an existing baseline with the current findings. '
             'Warns if no baseline.json exists yet (use --write to create one).',
+      )
+      ..addFlag(
+        'llm',
+        negatable: false,
+        help:
+            'Include the llm-slop rule (cached verdicts only) and record '
+            'promptVersion in baseline.json. Use with --write/--update.',
       )
       ..addFlag(
         'prune',
@@ -1582,12 +1926,23 @@ class _BaselineCommand extends LoamCommand {
     // straight from disk and needs no progress sink.
     final progressSink = resolveProgress().sink;
 
+    VerdictCache? llmCache;
+    if ((argResults?.flag('llm') ?? false) && (write || update)) {
+      llmCache = _loadLlmCache(projectRoot, name);
+      if (llmCache == null) return 65; // EX_DATAERR
+    } else if (argResults?.flag('llm') ?? false) {
+      stderr.writeln(
+        'loam baseline: --llm only applies together with --write or --update.',
+      );
+      return 64; // EX_USAGE
+    }
+
     if (prune) {
       return _runPrune(engine, projectRoot, config, progressSink);
     } else if (write) {
-      return _runWrite(engine, projectRoot, config, progressSink);
+      return _runWrite(engine, projectRoot, config, progressSink, llmCache);
     } else if (update) {
-      return _runUpdate(engine, projectRoot, config, progressSink);
+      return _runUpdate(engine, projectRoot, config, progressSink, llmCache);
     } else {
       // Resolve reporter for the show path — FormatNotImplementedError → exit 64.
       // --write/--update always produce a plain confirmation line (no findings
@@ -1608,6 +1963,7 @@ class _BaselineCommand extends LoamCommand {
     String projectRoot,
     LoamConfig config,
     ProgressSink progressSink,
+    VerdictCache? llmCache,
   ) async {
     if (engine.exists) {
       stderr.writeln(
@@ -1616,13 +1972,29 @@ class _BaselineCommand extends LoamCommand {
         '(--write would overwrite your curated baseline).',
       );
     }
+    final skipped = <String>{};
     final findings = await AnalysisRunner(
       config: config,
+      adapters: _findingAdapters(argResults, config),
+      onAdapterSkipped: skipped.add,
       progressSink: progressSink,
       analyzerCacheDirectory: _analyzerCacheFor(projectRoot, config),
+      verdictCache: llmCache,
     ).run(projectRoot);
-    final version = AnalysisRunner.rulesetVersionForConfig(config);
-    engine.write(findings, version);
+    if (skipped.isNotEmpty) {
+      // Writing now would freeze a baseline without the skipped source's
+      // entries and turn them into "new" findings once it delivers again.
+      stderr.writeln(
+        'loam baseline: ${_skippedSources(skipped)} skipped; refusing to '
+        'write baseline.json (their entries would be missing).',
+      );
+      return 69; // EX_UNAVAILABLE
+    }
+    final version = AnalysisRunner.rulesetVersionForConfig(
+      config,
+      includeAnalyzer: _analyzerOn(argResults, config),
+    );
+    engine.write(findings, version, promptVersion: llmCache?.promptVersion);
     final count = findings.length;
     stdout.writeln(
       'loam baseline: wrote $count finding${count == 1 ? '' : 's'} '
@@ -1636,6 +2008,7 @@ class _BaselineCommand extends LoamCommand {
     String projectRoot,
     LoamConfig config,
     ProgressSink progressSink,
+    VerdictCache? llmCache,
   ) async {
     if (!engine.exists) {
       stderr.writeln(
@@ -1643,13 +2016,44 @@ class _BaselineCommand extends LoamCommand {
         'Use `loam baseline --write` to create one.',
       );
     }
+    // A baseline frozen with the LLM rule stays one: updating without the
+    // layer would silently drop every llm-slop entry and its promptVersion.
+    if (llmCache == null && engine.exists) {
+      final String? frozenPrompt;
+      try {
+        frozenPrompt = engine.read().promptVersion;
+      } on BaselineException catch (e) {
+        stderr.writeln('loam baseline: ${e.message}');
+        return 66; // EX_NOINPUT, as in --prune.
+      }
+      if (frozenPrompt != null) {
+        llmCache = _loadLlmCache(projectRoot, name);
+        if (llmCache == null) return 65; // EX_DATAERR
+      }
+    }
+    final skipped = <String>{};
     final findings = await AnalysisRunner(
       config: config,
+      adapters: _findingAdapters(argResults, config),
+      onAdapterSkipped: skipped.add,
       progressSink: progressSink,
       analyzerCacheDirectory: _analyzerCacheFor(projectRoot, config),
+      verdictCache: llmCache,
     ).run(projectRoot);
-    final version = AnalysisRunner.rulesetVersionForConfig(config);
-    engine.write(findings, version);
+    if (skipped.isNotEmpty) {
+      // Writing now would freeze a baseline without the skipped source's
+      // entries and turn them into "new" findings once it delivers again.
+      stderr.writeln(
+        'loam baseline: ${_skippedSources(skipped)} skipped; refusing to '
+        'write baseline.json (their entries would be missing).',
+      );
+      return 69; // EX_UNAVAILABLE
+    }
+    final version = AnalysisRunner.rulesetVersionForConfig(
+      config,
+      includeAnalyzer: _analyzerOn(argResults, config),
+    );
+    engine.write(findings, version, promptVersion: llmCache?.promptVersion);
     final count = findings.length;
     stdout.writeln(
       'loam baseline: updated to $count finding${count == 1 ? '' : 's'} '
@@ -1673,11 +2077,49 @@ class _BaselineCommand extends LoamCommand {
       stderr.writeln('loam baseline: ${e.message}');
       return 66; // EX_NOINPUT, as in `loam gate`.
     }
-    final findings = await AnalysisRunner(
+    final skipped = <String>{};
+    // A baseline with llm-slop entries is pruned with the same layer, else
+    // every one of them would look stale. A different prompt version cannot
+    // be judged from the cache: refresh deliberately instead.
+    VerdictCache? llmCache;
+    if (baseline.promptVersion != null) {
+      if (baseline.promptVersion != slopPromptVersion) {
+        stderr.writeln(
+          'loam baseline: baseline.json was written with '
+          '${baseline.promptVersion}, current is $slopPromptVersion — '
+          'refresh with `loam baseline --write --llm` instead of pruning.',
+        );
+        return 64; // EX_USAGE
+      }
+      llmCache = _loadLlmCache(projectRoot, name);
+      if (llmCache == null) return 65; // EX_DATAERR
+    }
+    final outcome = await AnalysisRunner(
       config: config,
+      adapters: _findingAdapters(argResults, config),
+      onAdapterSkipped: skipped.add,
       progressSink: progressSink,
-    ).run(projectRoot);
-    final diff = engine.diff(findings, baseline);
+      verdictCache: llmCache,
+    ).analyze(projectRoot);
+    if (skipped.isNotEmpty) {
+      // An incomplete list would make every frozen entry of the skipped
+      // source look fixed and drop it for good.
+      stderr.writeln(
+        'loam baseline: ${_skippedSources(skipped)} skipped; refusing to '
+        'prune (their frozen entries would be lost).',
+      );
+      return 69; // EX_UNAVAILABLE
+    }
+    // Entries whose code has no cached verdict yet are undecided, not stale:
+    // pruning them would lose frozen findings once the verdict arrives.
+    final diff = engine.diff(
+      outcome.findings,
+      _comparableBaseline(
+        baseline,
+        llm: llmCache != null,
+        pendingFingerprints: outcome.pendingFingerprints,
+      ),
+    );
     final removed = engine.prune(baseline, diff.fixedFindings);
     if (removed == 0) {
       stdout.writeln(
@@ -1892,6 +2334,25 @@ String _formatStackDiagnostic(StackProfile profile) {
 // Syntax error or unknown ruleId → propagates ConfigLoadException so
 // commands can surface a clear message without a raw stacktrace.
 // ---------------------------------------------------------------------------
+
+/// Whether the analyzer diagnostics join this run. Precedence: `--no-analyzer`
+/// (CLI) > `analyzer:` (loam.yaml) > default (on).
+bool _analyzerOn(ArgResults? args, LoamConfig config) =>
+    config.includeAnalyzer && !(args?.flag('no-analyzer') ?? false);
+
+/// The finding adapters of a scan/gate/baseline/watch run, in merge priority:
+/// the SDK analyzer (see [_analyzerOn]), then the `sources:` of loam.yaml.
+List<FindingAdapter> _findingAdapters(ArgResults? args, LoamConfig config) => [
+  if (_analyzerOn(args, config)) const AnalyzerAdapter(),
+  for (final source in config.sources) SarifAdapter(source),
+];
+
+/// Names the [skipped] sources for a refusal message (the reason and its fix
+/// were already printed when each source was skipped).
+String _skippedSources(Set<String> skipped) {
+  final names = (skipped.toList()..sort()).map((n) => '"$n"').join(', ');
+  return skipped.length == 1 ? 'source $names was' : 'sources $names were';
+}
 
 Future<LoamConfig> _loadConfig(String projectRoot) async {
   final config = await ConfigLoader.load(

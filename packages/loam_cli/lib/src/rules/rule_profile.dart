@@ -1,3 +1,8 @@
+/// Separates a finding source's name from the rule ID in its namespace
+/// (`analyzer/<code>`, `<source>/<ruleId>`). loam's own rule IDs never
+/// contain it.
+const String kSourceRuleSeparator = '/';
+
 /// Rule profiles: which rules may block the gate (issue #12, ADR-0006).
 ///
 /// A profile decides only what the **gate** treats as blocking. Every rule
@@ -29,13 +34,23 @@ enum RuleProfile {
   ///
   /// A rule without an entry in [kRuleProfiles] counts as [strict]-only, so a
   /// new rule never blocks by default before someone classified it.
-  bool blocks(String ruleId) =>
-      index >= (kRuleProfiles[ruleId] ?? RuleProfile.strict).index;
+  bool blocks(String ruleId) => index >= profileOf(ruleId).index;
+
+  /// The lowest profile in which [ruleId] blocks. Findings of a finding
+  /// source (`analyzer/<code>`, `<source>/<ruleId>` from `sources:` in
+  /// `loam.yaml`) are [core]: the SDK is the authority, and both the lint set
+  /// and a configured external tool are the project's own choice, so a new one
+  /// is a finding to trust. Existing ones are frozen by the baseline like any
+  /// other finding. Any other rule without an entry in [kRuleProfiles] is
+  /// [strict].
+  static RuleProfile profileOf(String ruleId) =>
+      kRuleProfiles[ruleId] ??
+      (ruleId.contains(kSourceRuleSeparator) ? core : strict);
 }
 
 /// The single source of truth: the lowest profile in which a rule blocks.
 ///
-/// Placement follows the product rule in `internal-notes`: a finding in
+/// Placement follows the product rule: a finding in
 /// `core` must be one a developer can trust blindly.
 ///
 /// - `core`: exact checks on the resolved element model or on syntax nodes
@@ -57,8 +72,16 @@ const Map<String, RuleProfile> kRuleProfiles = {
   'a11y-icon-button-label': RuleProfile.strict,
   'a11y-image-label': RuleProfile.strict,
   'a11y-interactive-semantics': RuleProfile.strict,
+  'app-lockfile-not-committed': RuleProfile.strict,
   'code-duplicates': RuleProfile.strict,
   'complexity-hotspots': RuleProfile.strict,
+  'dependency-git-unpinned': RuleProfile.strict,
+  'dependency-insecure-source': RuleProfile.strict,
+  'dependency-no-constraint': RuleProfile.strict,
+  'dependency-overrides-in-published': RuleProfile.strict,
+  'insecure-random': RuleProfile.strict,
+  'insecure-tls-callback': RuleProfile.strict,
+  'llm-slop': RuleProfile.strict,
   'slop-assertion-free-test': RuleProfile.strict,
   'slop-narrative-comment': RuleProfile.strict,
   'slop-placeholder-comment': RuleProfile.strict,

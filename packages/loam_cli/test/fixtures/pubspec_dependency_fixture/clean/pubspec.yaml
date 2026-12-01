@@ -1,0 +1,39 @@
+name: clean_app
+environment:
+  sdk: ^3.0.0
+dependencies:
+  flutter:
+    sdk: flutter
+  local_pkg:
+    path: ../local_pkg
+  caret: ^1.2.3
+  ranged: ">=1.0.0 <2.0.0"
+  hosted_https:
+    hosted: https://pub.example.com
+    version: ^2.0.0
+  sha_git:
+    git:
+      url: https://github.com/example/sha.git
+      ref: 0123456789abcdef0123456789abcdef01234567
+  tag_git:
+    git:
+      url: https://github.com/example/tag.git
+      ref: v1.2.3
+  bare_tag_git:
+    git:
+      url: https://github.com/example/bare.git
+      ref: 1.2.3
+  local_hosted:
+    hosted: http://localhost:8080
+    version: ^1.0.0
+  local_git:
+    git:
+      url: http://127.0.0.1/repo.git
+      ref: v1.0.0
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+dependency_overrides:
+  override_any:
+  override_path:
+    path: ../x

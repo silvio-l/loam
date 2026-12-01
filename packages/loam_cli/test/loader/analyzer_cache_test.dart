@@ -16,6 +16,7 @@ import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
 import '../support/cli_runner.dart';
+import '../support/fixture_packages.dart';
 
 /// Fixtures whose findings come from resolved (element-model) and cross-file
 /// rules, the ones the summary store affects.
@@ -29,6 +30,10 @@ final _fixtures = [
 
 void main() {
   late Directory temp;
+
+  // Resolve the fixtures first: a package_config created mid-test by a
+  // parallel test would make the plain and the store runs see different code.
+  setUpAll(() => Future.wait(_fixtures.map(ensureFixtureResolved)));
 
   setUp(() => temp = Directory.systemTemp.createTempSync('loam_az_cache_'));
   tearDown(() => temp.deleteSync(recursive: true));

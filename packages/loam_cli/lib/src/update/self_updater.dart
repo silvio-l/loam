@@ -8,6 +8,7 @@ import 'package:pub_semver/pub_semver.dart';
 
 import 'integrity.dart';
 import 'latest_version_fetcher.dart';
+import 'pub_checksums.dart';
 import 'update_policy.dart';
 import 'update_state.dart';
 
@@ -89,9 +90,13 @@ class PubGlobalInstaller implements SelfInstaller {
 
 /// Updates a standalone release binary.
 ///
-/// Fails closed: the archive is only handed to [BinarySwap] when the release
-/// carries a `.sha256` file and the downloaded bytes match it. Anything else
-/// (missing or malformed checksum, download error, mismatch) keeps the
+/// Fails closed: the archive is only handed to [BinarySwap] when it matches
+/// two digests from two independent hosts: the `.sha256` file of the GitHub
+/// release and the `release_checksums.json` frozen in the pub.dev package of
+/// the same version (whose archive in turn has to match pub.dev's own
+/// `archive_sha256`). Whoever can only replace GitHub release assets cannot
+/// change what pub.dev published, so a swapped archive is refused. Anything
+/// else (missing or malformed checksum, download error, mismatch) keeps the
 /// running binary untouched.
 class BinaryInstaller implements SelfInstaller {
   /// Creates an installer for the release [asset] of this platform.
@@ -121,15 +126,51 @@ class BinaryInstaller implements SelfInstaller {
     );
     if (expected == null) return 'malformed checksum file in release v$target';
 
+    final pinned = await _pubDevChecksum(target);
+    if (pinned == null) {
+      return 'no checksum for $_asset in the pub.dev package $target';
+    }
+    if (pinned != expected) {
+      return 'release checksum of $_asset differs from pub.dev, update refused';
+    }
+
     final archive = await _download(
       releaseAssetUri(target, _asset),
       maxBytes: kMaxArchiveBytes,
     );
     if (archive == null) return 'download of $_asset failed';
-    if (!sha256Matches(archive, expected)) {
+    if (!sha256Matches(archive, expected) || !sha256Matches(archive, pinned)) {
       return 'checksum mismatch for $_asset, download discarded';
     }
     return _swap(archive, target);
+  }
+
+  /// The digest of [_asset] that the pub.dev package of [target] carries, or
+  /// `null` when it cannot be read and verified.
+  Future<String?> _pubDevChecksum(Version target) async {
+    final versionJson = await _download(
+      pubVersionUri(target),
+      maxBytes: kMaxPubVersionJsonBytes,
+    );
+    if (versionJson == null) return null;
+    final archiveRef = parsePubVersionArchive(
+      utf8.decode(versionJson, allowMalformed: true),
+    );
+    if (archiveRef == null) return null;
+    final package = await _download(
+      archiveRef.url,
+      maxBytes: kMaxPubArchiveBytes,
+    );
+    if (package == null || !sha256Matches(package, archiveRef.sha256)) {
+      return null;
+    }
+    final file = readTarGzEntry(package, kReleaseChecksumsFile);
+    if (file == null) return null;
+    return parseReleaseChecksums(
+      utf8.decode(file, allowMalformed: true),
+      target,
+      _asset,
+    );
   }
 }
 

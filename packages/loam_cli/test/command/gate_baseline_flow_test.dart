@@ -30,6 +30,8 @@ publish_to: none
 environment:
   sdk: ">=3.0.0 <4.0.0"
 ''');
+  // An app without a lockfile would add an `app-lockfile-not-committed` finding.
+  File(p.join(dir.path, 'pubspec.lock')).writeAsStringSync('# lock\n');
   Directory(p.join(dir.path, 'lib')).createSync();
   File(p.join(dir.path, 'lib', 'lib.dart')).writeAsStringSync('// empty\n');
   if (withFinding) _addUnusedExport(dir, 'frozen_unused');

@@ -1,0 +1,4 @@
+analyzer:
+  errors:
+    public_member_api_docs: ignore
+    unused_element: ignore

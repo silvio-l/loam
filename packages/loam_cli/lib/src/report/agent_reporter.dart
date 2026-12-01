@@ -48,7 +48,7 @@ class AgentReporter implements Reporter {
     for (final f in shown) {
       final path = _clean(relativeReportPath(f.filePath, payload.projectRoot));
       buf.writeln(
-        '${f.severity.name} ${_clean(f.ruleId)} $path:${f.line} — '
+        '${f.severity.name} ${_clean(f.ruleId)}${f.origin == FindingOrigin.loam ? '' : ' [${f.origin.name}]'} $path:${f.line} — '
         '${_clean(f.message)}',
       );
       if (f.remedy != null) buf.writeln('  fix: ${_clean(f.remedy!)}');

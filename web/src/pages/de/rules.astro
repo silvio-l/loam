@@ -18,7 +18,7 @@ const profileLabels = {
 <Layout
   lang="de"
   title="Rules — loam.dev"
-  description="Alle Rules von loam.dev für Dart/Flutter: zwanzig heute aktiv, eine geplant. Was jede Rule findet, ob sie dein CI-Gate blockieren kann, und je ein gemeldetes und ein sauberes Codebeispiel."
+  description="Alle Rules von loam.dev für Dart/Flutter: siebenundzwanzig heute aktiv plus die Opt-in-Rule llm-slop, eine geplant. Was jede Rule findet, ob sie dein CI-Gate blockieren kann, und je ein gemeldetes und ein sauberes Codebeispiel."
   path="/de/rules"
 >
   <span id="status" class="sr-only" role="status" aria-live="polite"></span>
@@ -27,7 +27,7 @@ const profileLabels = {
     <div class="wrap rules-head__grid intro">
       <p class="label">Rule-Verzeichnis</p>
       <h1 id="rules-title" class="display">Rules<span class="accent">.</span></h1>
-      <p class="lead page-head__lead">Zwanzig Rules sind in loam.dev heute aktiv, eine weitere ist geplant. Jede Rule
+      <p class="lead page-head__lead">Siebenundzwanzig Rules sind in loam.dev heute aktiv, dazu die Opt-in-Rule <code>llm-slop</code>; eine weitere ist geplant. Jede Rule
       findet eine Art von Problem, zeigt ein gemeldetes und ein sauberes Beispiel und sagt
       dir, ob sie dein Gate blockieren kann. Alle stecken hinter einem stabilen <code>Rule</code>-Interface: Eine neue Rule erweitert die Liste, nie die Pipeline.</p>
       <div class="rules-head__profiles">
@@ -63,6 +63,14 @@ const profileLabels = {
       <p class="rules-index__group">AI-Slop</p>
       <ul>
         <li><a href="#hardcoded-secrets" data-testid="rules-index-hardcoded-secrets">hardcoded-secrets</a></li>
+        <li><a href="#insecure-random" data-testid="rules-index-insecure-random">insecure-random</a></li>
+        <li><a href="#insecure-tls-callback" data-testid="rules-index-insecure-tls-callback">insecure-tls-callback</a></li>
+        <li><a href="#llm-slop" data-testid="rules-index-llm-slop">llm-slop</a></li>
+        <li><a href="#dependency-no-constraint" data-testid="rules-index-dependency-no-constraint">dependency-no-constraint</a></li>
+        <li><a href="#dependency-git-unpinned" data-testid="rules-index-dependency-git-unpinned">dependency-git-unpinned</a></li>
+        <li><a href="#dependency-insecure-source" data-testid="rules-index-dependency-insecure-source">dependency-insecure-source</a></li>
+        <li><a href="#dependency-overrides-in-published" data-testid="rules-index-dependency-overrides-in-published">dependency-overrides-in-published</a></li>
+        <li><a href="#app-lockfile-not-committed" data-testid="rules-index-app-lockfile-not-committed">app-lockfile-not-committed</a></li>
         <li><a href="#slop-empty-catch" data-testid="rules-index-slop-empty-catch">slop-empty-catch</a></li>
         <li><a href="#slop-unjustified-ignore" data-testid="rules-index-slop-unjustified-ignore">slop-unjustified-ignore</a></li>
         <li><a href="#slop-narrative-comment" data-testid="rules-index-slop-narrative-comment">slop-narrative-comment</a></li>
@@ -164,7 +172,7 @@ import '../../core/page_factory.dart';`}
         profileLabel={profileLabels.strict}
         slopLabel={slopLabel}
         cleanLabel={cleanLabel}
-        description="loam.dev findet Duplikate im Code per AST-normalisiertem Token-Hashing — exakte Kopien (Typ-1) und strukturell identische Blöcke mit umbenannten Bezeichnern oder Literalen (Typ-2). Jedes Finding beschreibt einen vollständigen Cluster mit allen Fundstellen, sodass die Baseline die gesamte Gruppe als einen Eintrag verfolgt. Ein klassischer KI-Agent-Nebeneffekt: Hilfsfunktionen, die kopiert statt extrahiert wurden. Gewollte Boilerplate (copyWith, ==, hashCode, toString, toJson, fromJson, …) wird übersprungen."
+        description="loam.dev findet Duplikate im Code per AST-normalisiertem Token-Hashing — exakte Kopien (Typ-1) und strukturell identische Blöcke mit umbenannten Bezeichnern oder Literalen (Typ-2). Jedes Finding beschreibt einen vollständigen Cluster mit allen Fundstellen, sodass die Baseline die gesamte Gruppe als einen Eintrag verfolgt. Ein klassischer KI-Agent-Nebeneffekt: Hilfsfunktionen, die kopiert statt extrahiert wurden. Gewollte Boilerplate (copyWith, ==, hashCode, toString, toJson, fromJson, …) wird übersprungen, ebenso Flutter-Widget-Bausteine, deren Informationsgehalt fast nur aus Framework-Vokabular besteht (Text-Styles, Controller-Initialisierung, List-Tiles, Radios)."
         slopCode={`// feature_a/utils.dart
 String formatDate(DateTime d) =>
     '\${d.day}.\${d.month}.\${d.year}';
@@ -368,6 +376,192 @@ const apiKey = String.fromEnvironment('API_KEY');
 
 // oder zur Laufzeit lesen
 final password = Platform.environment['DB_PASSWORD'];`}
+      />
+
+      <RuleCard
+        ruleId="insecure-random"
+        title="Vorhersagbares Random() für ein Geheimnis"
+        status="live"
+        badgeLabel={live}
+        profile="strict"
+        profileLabel={profileLabels.strict}
+        slopLabel={slopLabel}
+        cleanLabel={cleanLabel}
+        description="Meldet ein dart:math-Random() (oder Random(seed)), dessen Wert nachweislich in derselben Deklaration in ein Token, Passwort, einen Schlüssel, eine Nonce oder ein Salt fließt — eine Variable, ein Feld, einen Parameter, einen Map-Schlüssel oder das Ergebnis einer Funktion, deren Name auf ein solches Wort endet (authToken, resetPassword, sessionKey, generateToken()). Random() ist nicht kryptografisch: Seine Werte lassen sich vorhersagen. Die Quelle wird im Element-Model aufgelöst, der Wert über lokale Variablen, StringBuffer, Listen und Closures verfolgt. Ohne einen solchen Fluss gibt es kein Finding: Würfel, Mischen, Farben, Jitter und Animationen bleiben still, ebenso ein bloßes token oder key, Korrelations-Kennungen wie handleToken oder sessionId, als Parameter übergebene Random-Objekte und Test-Code. Schweregrad: warning."
+        slopCode={`// vorhersagbar: Random() ist nicht kryptografisch
+Future<void> login(Api api) async {
+  final rng = Random();
+  final resetToken =
+      List.generate(32, (_) => rng.nextInt(16).toRadixString(16)).join();
+  await api.sendReset(resetToken);
+}`}
+        cleanCode={`// kryptografisch sicherer Generator
+Future<void> login(Api api) async {
+  final rng = Random.secure();
+  final resetToken =
+      List.generate(32, (_) => rng.nextInt(16).toRadixString(16)).join();
+  await api.sendReset(resetToken);
+}`}
+      />
+
+      <RuleCard
+        ruleId="insecure-tls-callback"
+        title="TLS-Prüfung abgeschaltet oder Klartext-HTTP"
+        status="live"
+        badgeLabel={live}
+        profile="strict"
+        profileLabel={profileLabels.strict}
+        slopLabel={slopLabel}
+        cleanLabel={cleanLabel}
+        description="Meldet Code, der die Transportverschlüsselung aushebelt, auf dem aufgelösten Element-Model. Ein HttpClient, dessen badCertificateCallback auf jedem Pfad true liefert, nimmt jedes Zertifikat an — wer im Netz mithört, kann den Verkehr lesen und verändern (Schweregrad error). Eine Klartext-URL mit http:// in Uri.parse, Uri.tryParse, Uri.http oder Uri(scheme: 'http') überträgt Daten unverschlüsselt (Schweregrad warning). Callbacks, die den Host prüfen oder das Zertifikat pinnen, localhost, 127.0.0.1, ::1, 0.0.0.0, der Android-Emulator-Host 10.0.2.2, URLs mit berechnetem Host oder auf Port 0, eine Abschaltung in if (kDebugMode), Test-Code und generierte Dateien werden nie gemeldet."
+        slopCode={`// nimmt jedes Zertifikat an
+final client = HttpClient()
+  ..badCertificateCallback = (cert, host, port) => true;
+
+final api = Uri.parse('http://api.example.com/v1');`}
+        cleanCode={`// genau ein gepinntes Gerätezertifikat zulassen
+final client = HttpClient()
+  ..badCertificateCallback = (cert, host, port) =>
+      host == 'printer.local' && cert.pem == pinnedPem;
+
+final api = Uri.parse('https://api.example.com/v1');`}
+      />
+
+      <RuleCard
+        ruleId="llm-slop"
+        title="Große Funktion als Slop bewertet (Opt-in, loam slop --llm)"
+        status="live"
+        badgeLabel={live}
+        profile="strict"
+        profileLabel={profileLabels.strict}
+        slopLabel={slopLabel}
+        cleanLabel={cleanLabel}
+        description="Opt-in-Rule: läuft nur mit loam slop --llm. Funktionen, Methoden, Getter und Setter mit mindestens sechs Zeilen Rumpf bewertet ein LLM, das loam selbst nie aufruft — deine Agenten-Sitzung beantwortet die Anfragen. Offene Anfragen landen in .loam/llm-requests.json; der Agent beantwortet sie, und loam slop --llm --answers DATEI prüft die Antworten und speichert die Verdikte in .loam/verdicts.json (Schlüssel aus Code-Hash und Prompt-Version, zum Einchecken gedacht). Ein Finding entsteht nur aus einem gespeicherten Verdikt mit Label slop und Score ab 0.7, nie aus rohem Modell-Output; Code ohne Verdikt zählt als offen und wird nicht gemeldet. Gleicher Code und gleiche Verdikt-Datei ergeben immer dieselben Findings, die CI liest nur die Datei. Schweregrad: warning. Generierte Dateien werden übersprungen."
+        slopCode={`// gespeichertes Verdikt: slop, Score 0.9
+int total(List<int> xs) {
+  // zuerst starten wir bei null
+  var sum = 0;
+  // dann addieren wir jedes Element
+  for (final x in xs) {
+    sum = sum + x;
+  }
+  return sum;
+}`}
+        cleanCode={`int total(List<int> xs) => xs.fold(0, (a, b) => a + b);`}
+      />
+
+      <RuleCard
+        ruleId="dependency-no-constraint"
+        title="Abhängigkeit ohne Versionsbeschränkung"
+        status="live"
+        badgeLabel={live}
+        profile="strict"
+        profileLabel={profileLabels.strict}
+        slopLabel={slopLabel}
+        cleanLabel={cleanLabel}
+        description="Meldet eine pub.dev-Abhängigkeit in der pubspec.yaml ohne Versionsbeschränkung oder mit any, sodass jedes pub get eine inkompatible Version ziehen kann. Liest nur die pubspec.yaml, offline. sdk:-, path:- und git:-Abhängigkeiten, dependency_overrides und Workspace-Geschwister werden nie gemeldet."
+        slopCode={`# nimmt jede Version
+dependencies:
+  http: any
+  collection:`}
+        cleanCode={`# begrenzter Bereich
+dependencies:
+  http: ^1.2.0
+  collection: ">=1.18.0 <2.0.0"`}
+      />
+
+      <RuleCard
+        ruleId="dependency-git-unpinned"
+        title="Git-Abhängigkeit ohne feste Referenz"
+        status="live"
+        badgeLabel={live}
+        profile="strict"
+        profileLabel={profileLabels.strict}
+        slopLabel={slopLabel}
+        cleanLabel={cleanLabel}
+        description="Meldet eine git:-Abhängigkeit in der pubspec.yaml, die einem beweglichen Ziel folgt: ohne ref oder mit einem Branch-Namen wie main. Ein 40-stelliger Commit-SHA oder ein Versions-Tag wie v1.2.3 gilt als fest. Offline, liest nur die pubspec.yaml."
+        slopCode={`# folgt dem Standard-Branch
+dependencies:
+  my_pkg:
+    git:
+      url: https://github.com/acme/my_pkg
+      ref: main`}
+        cleanCode={`# auf einen Commit festgelegt
+dependencies:
+  my_pkg:
+    git:
+      url: https://github.com/acme/my_pkg
+      ref: 9f1c2ab3d4e5f60718293a4b5c6d7e8f90123456`}
+      />
+
+      <RuleCard
+        ruleId="dependency-insecure-source"
+        title="Abhängigkeit über unverschlüsseltes http"
+        status="live"
+        badgeLabel={live}
+        profile="strict"
+        profileLabel={profileLabels.strict}
+        slopLabel={slopLabel}
+        cleanLabel={cleanLabel}
+        description="Meldet eine hosted:- oder git:-Quelle in der pubspec.yaml mit http://, sodass das Paket im Netz mitgelesen oder ausgetauscht werden kann (Schweregrad error). localhost, 127.0.0.1 und ::1 sind ausgenommen. Offline, liest nur die pubspec.yaml."
+        slopCode={`# unverschlüsselte Paketquelle
+dependencies:
+  corp_pkg:
+    hosted: http://pub.example.com
+    version: ^1.0.0`}
+        cleanCode={`# verschlüsselte Paketquelle
+dependencies:
+  corp_pkg:
+    hosted: https://pub.example.com
+    version: ^1.0.0`}
+      />
+
+      <RuleCard
+        ruleId="dependency-overrides-in-published"
+        title="dependency_overrides in veröffentlichbarem Package"
+        status="live"
+        badgeLabel={live}
+        profile="strict"
+        profileLabel={profileLabels.strict}
+        slopLabel={slopLabel}
+        cleanLabel={cleanLabel}
+        description="Meldet je Eintrag in dependency_overrides, wenn das Package veröffentlicht werden kann (publish_to nicht none). Overrides gelten nicht für Nutzer des Packages und verdecken die echten Constraints. Apps mit publish_to: none sowie Workspace-Root und -Mitglieder werden nicht gemeldet. Offline, liest nur die pubspec.yaml."
+        slopCode={`# Override in einem Package für pub.dev
+name: my_package
+dependencies:
+  foo: ^1.0.0
+dependency_overrides:
+  foo:
+    path: ../foo`}
+        cleanCode={`# App, nicht veröffentlicht
+name: my_package
+publish_to: none
+dependencies:
+  foo: ^1.0.0
+dependency_overrides:
+  foo:
+    path: ../foo`}
+      />
+
+      <RuleCard
+        ruleId="app-lockfile-not-committed"
+        title="App ohne eingecheckte pubspec.lock"
+        status="live"
+        badgeLabel={live}
+        profile="strict"
+        profileLabel={profileLabels.strict}
+        slopLabel={slopLabel}
+        cleanLabel={cleanLabel}
+        description="Meldet eine App (publish_to: none), deren pubspec.lock fehlt oder die git nicht verfolgt (untracked oder per .gitignore ignoriert). Ohne eingecheckte Lockfile kann jeder Checkout und jeder CI-Lauf andere Versionen auflösen. Veröffentlichbare Packages und Workspace-Mitglieder werden nicht gemeldet; ohne git-Repository wird nur eine fehlende Lockfile gemeldet. Offline, nutzt nur das lokale git."
+        slopCode={`# App, Lockfile ignoriert oder nie eingecheckt
+name: my_app
+publish_to: none
+# .gitignore:
+#   pubspec.lock`}
+        cleanCode={`# App, pubspec.lock eingecheckt
+name: my_app
+publish_to: none
+# git ls-files -> pubspec.lock`}
       />
 
       <RuleCard
@@ -626,7 +820,7 @@ class MyWidget extends StatelessWidget {
         profileLabel={profileLabels.strict}
         slopLabel={slopLabel}
         cleanLabel={cleanLabel}
-        description="Meldet setState in einem Flutter-State, das laufen kann, nachdem der Screen geschlossen wurde: nach einem await, in catch oder finally eines try mit await oder in einem Callback von Future.then, whenComplete oder catchError, ohne mounted-Prüfung dazwischen. Auf einem nicht mehr eingehängten State wirft setState eine Exception. Der offizielle Lint use_build_context_synchronously prüft nur BuildContext, nicht setState. Als Prüfung zählen: if (!mounted) return;, if (!context.mounted) return;, if (mounted) … und mounted ? … : …. Es zählt nur Flutters State.setState, aufgelöst im Element-Model; ein eigener Wrapper wie safeSetState wird nicht gemeldet, unklarer Kontrollfluss auch nicht. Schweregrad: warning."
+        description="Meldet setState in einem Flutter-State, das laufen kann, nachdem der Screen geschlossen wurde: nach einem await, in catch oder finally eines try mit await in einem Callback von Future.then, whenComplete oder catchError oder in einem verzögerten Callback: Future.delayed, addPostFrameCallback sowie Timer, Timer.periodic oder stream.listen, deren Timer oder Subscription verworfen wird, sodass dispose() sie nie abbrechen kann. Jeweils ohne mounted-Prüfung dazwischen. Auf einem nicht mehr eingehängten State wirft setState eine Exception. Der offizielle Lint use_build_context_synchronously prüft nur BuildContext, nicht setState. Als Prüfung zählen: if (!mounted) return;, if (!context.mounted) return;, if (mounted) … und mounted ? … : …. Es zählt nur Flutters State.setState, aufgelöst im Element-Model; ein eigener Wrapper wie safeSetState wird nicht gemeldet, ebenso wenig unklarer Kontrollfluss, in einem Feld gehaltene Timer und Subscriptions oder addListener-Callbacks. Schweregrad: warning."
         slopCode={`Future<void> _aktualisieren() async {
   final bestellungen = await api.ladeBestellungen();
   setState(() => _bestellungen = bestellungen);

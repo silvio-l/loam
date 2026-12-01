@@ -1,12 +1,14 @@
+import 'finding_origin.dart';
 import 'severity.dart';
 import 'wcag_ref.dart';
+export 'finding_origin.dart';
 export 'severity.dart';
 export 'wcag_ref.dart';
 
 /// A single result emitted by a `Rule`.
 ///
 /// The [fingerprint] is a position-robust stable hash used by the
-/// `BaselineEngine` to diff findings across runs (see internal-notes). Note that
+/// `BaselineEngine` to diff findings across runs. Note that
 /// [line]/[column] are presentation-only: they feed precise highlighting in the
 /// SARIF and HTML reporters, but they are deliberately NOT part of the
 /// fingerprint — otherwise the baseline would churn on every line shift.
@@ -27,6 +29,7 @@ class Finding {
     this.kind,
     this.remedy,
     this.wcagRef,
+    this.origin = FindingOrigin.loam,
   });
 
   /// Identifier of the rule that produced this finding.
@@ -69,6 +72,10 @@ class Finding {
   /// `null` for non-accessibility rules. All reporters pass this through so
   /// consumers can link to WCAG documentation without parsing the message.
   final WcagRef? wcagRef;
+
+  /// Source of the finding. Presentation/metadata only: never part of the
+  /// [fingerprint], so existing baselines stay valid.
+  final FindingOrigin origin;
 
   /// Position-robust stable hash used by the baseline to diff findings across runs.
   final String fingerprint;

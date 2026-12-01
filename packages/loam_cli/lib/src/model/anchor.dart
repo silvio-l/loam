@@ -120,8 +120,10 @@ class AnchorCounter {
 
   /// Returns the anchor for the next occurrence of [content] within [scope].
   String next(String scope, String content) {
+    // Line endings must not change the anchor: a CRLF checkout (Windows) has
+    // to yield the same fingerprints as an LF checkout.
     final hash = sha256
-        .convert(utf8.encode(content))
+        .convert(utf8.encode(content.replaceAll('\r\n', '\n')))
         .toString()
         .substring(0, 10);
     final key = '$scope:$hash';

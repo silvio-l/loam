@@ -14,6 +14,8 @@ import 'package:loam/src/rules/unused_public_exports_rule.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
+import '../support/fixture_packages.dart';
+
 String _fixture(String name) =>
     p.join(Directory.current.path, 'test', 'fixtures', name);
 
@@ -201,7 +203,9 @@ void main() {
     late ProjectLoadResult loaded;
 
     setUpAll(() async {
-      loaded = await ProjectLoader().load(root);
+      // The fixture imports package:meta, so it needs its (gitignored)
+      // package_config.json before it can resolve.
+      loaded = await ProjectLoader().load(await ensureFixtureResolved(root));
       expect(loaded.errors, isEmpty);
     });
 

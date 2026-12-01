@@ -69,3 +69,15 @@ class OverlayPortalController {
   /// Creates a controller.
   OverlayPortalController();
 }
+
+/// Stub of Flutter's `WidgetsBinding` (`slop-setstate-after-async-gap`
+/// resolves `addPostFrameCallback` to `package:flutter`).
+class WidgetsBinding {
+  WidgetsBinding._();
+
+  /// The binding of the running app.
+  static final WidgetsBinding instance = WidgetsBinding._();
+
+  /// Runs [callback] once at the end of the current frame.
+  void addPostFrameCallback(void Function(Duration timeStamp) callback) {}
+}

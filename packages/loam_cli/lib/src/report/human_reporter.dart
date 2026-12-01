@@ -206,8 +206,11 @@ class HumanReporter implements Reporter {
         ? ''
         : _baselineMarker(newFingerprints.contains(f.fingerprint), tty);
 
+    // Only non-loam origins are marked; loam findings stay unchanged.
+    final origin = f.origin == FindingOrigin.loam ? '' : ' [${f.origin.name}]';
+
     buf.writeln(
-      '  ${loc.padRight(8)}$marker$severityLabel  ${f.ruleId}  ${f.message}',
+      '  ${loc.padRight(8)}$marker$severityLabel  ${f.ruleId}$origin  ${f.message}',
     );
     // WCAG reference note — shown only for accessibility findings.
     if (f.wcagRef != null) {

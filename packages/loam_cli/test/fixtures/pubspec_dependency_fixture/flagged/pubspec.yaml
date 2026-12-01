@@ -1,0 +1,31 @@
+name: flagged_app
+environment:
+  sdk: ^3.0.0
+dependencies:
+  empty_dep:
+  any_dep: any
+  map_any:
+    version: any
+  hosted_no_version:
+    hosted:
+      name: hosted_no_version
+      url: https://pub.example.com
+  floating_git:
+    git: https://github.com/example/floating.git
+  branch_git:
+    git:
+      url: https://github.com/example/branch.git
+      ref: main
+  http_hosted:
+    hosted: http://pub.example.com
+    version: ^1.0.0
+  http_git:
+    git:
+      url: http://git.example.com/x.git
+      ref: v1.0.0
+dev_dependencies:
+  dev_any: any
+dependency_overrides:
+  override_any:
+  override_git:
+    git: https://github.com/example/override.git

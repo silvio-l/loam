@@ -2,6 +2,7 @@ import 'dart:ffi' show Abi;
 import 'dart:io';
 
 import 'package:loam/src/update/integrity.dart';
+import 'package:loam/src/update/pub_checksums.dart';
 import 'package:test/test.dart';
 
 void main() {
@@ -16,6 +17,18 @@ void main() {
       expect(script, contains(asset), reason: 'release-local.sh: $asset');
       expect(formula, contains(asset), reason: 'loam.rb.tmpl: $asset');
     }
+  });
+
+  // The second checksum channel (#105): --stage writes the file the updater
+  // reads from the pub.dev package, and the publish workflow refuses a package
+  // without it.
+  test('script and publish workflow use the checksums file name', () {
+    final script = File('../../tool/release-local.sh').readAsStringSync();
+    final workflow = File(
+      '../../.github/workflows/release.yml',
+    ).readAsStringSync();
+    expect(script, contains('CHECKSUMS=$kReleaseChecksumsFile'));
+    expect(workflow, contains(kReleaseChecksumsFile));
   });
 
   // release-local.sh builds every binary with the SDK pinned in release.yml

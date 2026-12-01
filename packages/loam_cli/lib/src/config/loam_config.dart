@@ -2,6 +2,9 @@ import 'package:pub_semver/pub_semver.dart';
 
 import '../rules/rule_profile.dart';
 import 'architecture_config.dart';
+import 'source_config.dart';
+
+export 'source_config.dart';
 
 /// The default production-source directories the universal complexity scan
 /// measures: hand-written, shipping Dart code.
@@ -47,13 +50,16 @@ class LoamConfig {
     this.requiredVersion,
     this.profile,
     this.strictBaseline = false,
+    this.llmCommand,
     this.cache = true,
+    this.includeAnalyzer = true,
     this.skipBoilerplate = true,
     this.boilerplateMethods = const [],
     this.reservedAnnotations = const [],
     this.assertionFunctions = const [],
     this.layers = const {},
     this.boundaries = const [],
+    this.sources = const [],
   });
 
   /// Returns the zero-config default: all rules enabled, no ignore globs,
@@ -68,13 +74,16 @@ class LoamConfig {
       requiredVersion = null,
       profile = null,
       strictBaseline = false,
+      llmCommand = null,
       cache = true,
+      includeAnalyzer = true,
       skipBoilerplate = true,
       boilerplateMethods = const [],
       reservedAnnotations = const [],
       assertionFunctions = const [],
       layers = const {},
-      boundaries = const [];
+      boundaries = const [],
+      sources = const [];
 
   /// Per-rule toggle map. `true` = enabled (default), `false` = disabled.
   ///
@@ -142,12 +151,22 @@ class LoamConfig {
   /// for one invocation. The store never changes results, only run time.
   final bool cache;
 
+  /// Whether `loam scan`, `loam gate` and `loam baseline` also import the SDK
+  /// analyzer's diagnostics (`analyzer: bool` in `loam.yaml`, default `true`).
+  /// `--no-analyzer` switches it off for one invocation and wins over the file.
+  final bool includeAnalyzer;
+
   /// Whether `loam gate` (ratchet mode) fails when `baseline.json` holds stale
   /// entries — findings that no longer occur. Corresponds to
   /// `strict_baseline: bool` in `loam.yaml` (default `false`: stale entries are
   /// only reported); `--strict-baseline` / `--no-strict-baseline` on the
   /// command line override it.
   final bool strictBaseline;
+
+  /// Opt-in headless LLM command (`llm_command: "<cmd>"` in `loam.yaml`,
+  /// overridden by `loam slop --llm --llm-command`). `null` (default): loam
+  /// never starts a process to obtain verdicts.
+  final String? llmCommand;
 
   /// Whether `code-duplicates` skips the built-in boilerplate methods
   /// (`copyWith`, `==`, `hashCode`, `toString`, `toJson`/`toMap`,
@@ -179,8 +198,38 @@ class LoamConfig {
   /// layers it must not import. Every name refers to a key of [layers].
   final List<LayerBoundary> boundaries;
 
+  /// External finding sources from `sources:` in `loam.yaml`, in file order
+  /// (farther config layers first). Each one is a SARIF file whose results
+  /// join `loam scan`, `gate`, `baseline` and `watch` with the source's name
+  /// as origin. Empty by default.
+  final List<SourceConfig> sources;
+
   /// Returns `true` when [ruleId] is explicitly disabled in [ruleToggles].
   bool isRuleDisabled(String ruleId) => ruleToggles[ruleId] == false;
+
+  /// Returns a copy with [includeA11y] replaced; every other value (layers,
+  /// boundaries, rule options, profile, ...) is carried over unchanged.
+  LoamConfig copyWith({bool? includeA11y}) => LoamConfig(
+    ruleToggles: ruleToggles,
+    ignoreGlobs: ignoreGlobs,
+    sourceDirs: sourceDirs,
+    updateCheck: updateCheck,
+    includeA11y: includeA11y ?? this.includeA11y,
+    autoUpdate: autoUpdate,
+    requiredVersion: requiredVersion,
+    profile: profile,
+    strictBaseline: strictBaseline,
+    llmCommand: llmCommand,
+    cache: cache,
+    includeAnalyzer: includeAnalyzer,
+    skipBoilerplate: skipBoilerplate,
+    boilerplateMethods: boilerplateMethods,
+    reservedAnnotations: reservedAnnotations,
+    assertionFunctions: assertionFunctions,
+    layers: layers,
+    boundaries: boundaries,
+    sources: sources,
+  );
 
   @override
   bool operator ==(Object other) =>
@@ -193,15 +242,18 @@ class LoamConfig {
           includeA11y == other.includeA11y &&
           autoUpdate == other.autoUpdate &&
           cache == other.cache &&
+          includeAnalyzer == other.includeAnalyzer &&
           requiredVersion == other.requiredVersion &&
           profile == other.profile &&
           strictBaseline == other.strictBaseline &&
+          llmCommand == other.llmCommand &&
           skipBoilerplate == other.skipBoilerplate &&
           _listsEqual(boilerplateMethods, other.boilerplateMethods) &&
           _listsEqual(reservedAnnotations, other.reservedAnnotations) &&
           _listsEqual(assertionFunctions, other.assertionFunctions) &&
           _stringMapsEqual(layers, other.layers) &&
-          _boundariesEqual(boundaries, other.boundaries);
+          _boundariesEqual(boundaries, other.boundaries) &&
+          _sourcesEqual(sources, other.sources);
 
   @override
   int get hashCode => Object.hash(
@@ -212,16 +264,27 @@ class LoamConfig {
     includeA11y,
     autoUpdate,
     cache,
+    includeAnalyzer,
     requiredVersion,
     profile,
     strictBaseline,
+    llmCommand,
     skipBoilerplate,
     Object.hashAll(boilerplateMethods),
     Object.hashAll(reservedAnnotations),
     Object.hashAll(assertionFunctions),
     Object.hashAll(layers.entries.map((e) => Object.hash(e.key, e.value))),
     Object.hashAll(boundaries),
+    Object.hashAll(sources),
   );
+
+  static bool _sourcesEqual(List<SourceConfig> a, List<SourceConfig> b) {
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i] != b[i]) return false;
+    }
+    return true;
+  }
 
   static bool _stringMapsEqual(Map<String, String> a, Map<String, String> b) {
     if (a.length != b.length) return false;

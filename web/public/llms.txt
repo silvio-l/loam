@@ -6,7 +6,7 @@ The product name is always `loam.dev`; `loam` is the CLI command and the pub.dev
 
 ## Core concepts
 
-- A **Rule** is one analysis unit (for example unused public API, circular dependencies, code duplicates, empty catch blocks, missing semantic labels). Each capability is a Rule behind one interface; twenty are live.
+- A **Rule** is one analysis unit (for example unused public API, circular dependencies, code duplicates, empty catch blocks, missing semantic labels). Each capability is a Rule behind one interface; twenty-seven are live.
 - A **Finding** is a single result: `{ ruleId, severity, location, message, fingerprint }`.
 - The **Baseline** (`baseline.json`) freezes accepted Findings. The **Gate** is the pass/fail decision with a CI exit code.
 - **Ratchet** (default) fails only on new Findings; **Absolute** mode uses fixed thresholds.

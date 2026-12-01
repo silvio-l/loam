@@ -12,7 +12,7 @@
 # (per-package) loam.yaml layers on top of it (nearer wins; ignore lists are
 # additive). See docs/developer-guide.md → "Configuration & discovery".
 #
-# Schema: https://github.com/silvio-l/loam (see internal-notes)
+# Schema: https://github.com/silvio-l/loam
 
 # ---------------------------------------------------------------------------
 # update_check — opt out of the update-availability notice (bool, default true)

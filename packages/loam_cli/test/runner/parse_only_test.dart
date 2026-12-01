@@ -37,17 +37,20 @@ Future<List<String>> _phases(Future<void> Function() action) async {
 void main() {
   useSharedAnalyzerStore();
 
-  // slop-setstate-after-async-gap, slop-tautological-assertion,
-  // slop-undisposed-resource and slop-assertion-free-test read resolved
+  // insecure-random, insecure-tls-callback, slop-setstate-after-async-gap,
+  // slop-tautological-assertion, slop-undisposed-resource and
+  // slop-assertion-free-test read resolved
   // elements (they are plain Rules), so a parse-only slop run needs them
   // switched off.
   const slop = AnalysisRunner(
     config: LoamConfig(
       ruleToggles: {
+        'insecure-random': false,
         'slop-setstate-after-async-gap': false,
         'slop-tautological-assertion': false,
         'slop-undisposed-resource': false,
         'slop-assertion-free-test': false,
+        'insecure-tls-callback': false,
       },
       ignoreGlobs: [],
     ),

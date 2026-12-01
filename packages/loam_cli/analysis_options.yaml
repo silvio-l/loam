@@ -5,6 +5,9 @@ analyzer:
     # broken_fixture intentionally contains semantic errors to test the
     # ProjectLoader error path. Excluded so dart analyze on loam_cli stays green.
     - test/fixtures/broken_fixture/**
+    # pubspec_dependency_fixture enthält absichtlich fehlende path:-Ziele und
+    # http-Quellen für die Supply-Chain-Rules.
+    - test/fixtures/pubspec_dependency_fixture/**
   language:
     strict-casts: true
     strict-inference: true

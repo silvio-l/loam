@@ -1,4 +1,4 @@
-/// A **Boundary**: a forbidden edge between **Layers** (internal-notes).
+/// A **Boundary**: a forbidden edge between **Layers**.
 ///
 /// Layers are a name -> project-relative directory prefix map (e.g.
 /// `core` -> `lib/core`) in `loam.yaml` (`layers:`); boundaries

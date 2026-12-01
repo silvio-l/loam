@@ -69,7 +69,7 @@ npm run preview  # gebautes dist/ lokal servieren
   loam.dev, die URL ist getloam.dev.
 - **Brand-Tokens** stammen aus `assets/brand/tokens.json` (Single Source); die Werte sind
   in `src/pages/index.astro` gespiegelt und werden von `tool/docs-attest.sh check` erzwungen.
-- **Kein Anti-Vokabular** (siehe `internal-notes`) in der Web-Quelle — ebenfalls von der QS geprüft.
+- **Kein Anti-Vokabular** in der Web-Quelle — ebenfalls von der QS geprüft.
 
 ## Deployment
 

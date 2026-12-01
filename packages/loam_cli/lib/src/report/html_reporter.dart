@@ -414,6 +414,7 @@ ${_js()}
       'column': f.column,
       'message': f.message,
       'fingerprint': f.fingerprint,
+      'origin': f.origin.name,
       // Concrete next action shown under the message; null when the rule
       // has none. Display only — the Fix-Prompt keeps using the versioned
       // fix hints (prompt@ver).
@@ -535,6 +536,7 @@ svg { display: block; }
 .brand-mark { width: 1.9rem; height: auto; flex: none; }
 .wordmark { height: 1.05rem; width: auto; }
 .brand:hover .wordmark, .brand:focus-visible .wordmark { opacity: .85; }
+.origin-tag { font-size: 0.75rem; border: 1px solid currentColor; border-radius: 0.25rem; padding: 0 0.35rem; opacity: 0.8; }
 .masthead-kind {
   font: 500 var(--t-label) / 1 var(--font-mono); letter-spacing: var(--track-label);
   text-transform: uppercase; color: var(--dim); padding-left: clamp(.8rem, 2.4vw, 2rem);
@@ -974,6 +976,7 @@ a.rule-id::after { content: " \2197"; }
              + '<span class="badge badge-' + escHtml(f.severity) + '">' + escHtml(f.severity) + '</span>'
              + '<code class="loc">' + escHtml(loc) + '</code>'
              + '<a class="rule-id" href="https://getloam.dev/rules#' + encodeURIComponent(f.ruleId) + '" target="_blank" rel="noopener" data-testid="report-rule-link" title="Open rule reference on getloam.dev">' + escHtml(f.ruleId) + '</a>'
+             + (f.origin && f.origin !== 'loam' ? '<span class="origin-tag" data-testid="report-origin">' + escHtml(f.origin) + '</span>' : '')
              + '</div>'
              + '<p class="msg">' + escHtml(f.message) + '</p>'
              + remedyHtml(f)

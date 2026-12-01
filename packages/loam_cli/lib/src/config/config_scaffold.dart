@@ -76,7 +76,7 @@ layers:
 # (per-package) loam.yaml layers on top of it (nearer wins; ignore lists are
 # additive). See docs/developer-guide.md → "Configuration & discovery".
 #
-# Schema: https://github.com/silvio-l/loam (see internal-notes)
+# Schema: https://github.com/silvio-l/loam
 
 # ---------------------------------------------------------------------------
 # update_check — opt out of the update-availability notice (bool, default true)
@@ -126,6 +126,29 @@ layers:
 # false = resolve from scratch on every run. One run only: --no-cache.
 # ---------------------------------------------------------------------------
 # cache: true
+
+# ---------------------------------------------------------------------------
+# analyzer — import the Dart SDK analyzer's diagnostics (bool, default true)
+#
+# true  = `loam scan`, `gate`, `baseline` and `watch` also run
+#         `dart analyze` and add its diagnostics to the findings (origin
+#         `analyzer`, rule `analyzer/<code>`). They are baselined and gated
+#         like every other finding. Needs `dart` on PATH.
+# false = loam's own rules only. One run only: --no-analyzer.
+# ---------------------------------------------------------------------------
+# analyzer: true
+
+# ---------------------------------------------------------------------------
+# sources — findings of other tools, read from a SARIF file (list, default none)
+#
+# Each entry names a SARIF 2.1.0 file another tool (Semgrep, custom_lint, …)
+# wrote before the run; loam only reads it and never starts the tool. The
+# findings join scan, gate, baseline and watch with the source's name as
+# origin and rule prefix (`semgrep/<rule>`). `sarif` is relative to this file.
+# ---------------------------------------------------------------------------
+# sources:
+#   - name: semgrep
+#     sarif: build/semgrep.sarif
 
 # ---------------------------------------------------------------------------
 # a11y — include accessibility-category rules in `loam scan` (bool, default true)

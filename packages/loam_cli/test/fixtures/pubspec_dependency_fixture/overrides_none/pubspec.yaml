@@ -1,0 +1,5 @@
+name: published_pkg
+environment:
+  sdk: ^3.0.0
+dependencies:
+  foo: ^1.0.0

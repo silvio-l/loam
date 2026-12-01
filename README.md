@@ -48,7 +48,7 @@ license and it has no LLM-backed slop detection. loam.dev closes that gap.
 
 ## What it catches
 
-**Available now (0.1.16) — twenty live rules:** project-wide **unused public API**
+**Available now (0.1.17) — twenty-seven live rules:** project-wide **unused public API**
 (dead exports, classes, methods, getters/setters and fields), **circular
 dependencies** between first-party libraries, **architecture
 boundaries** (imports across a forbidden layer boundary configured in `loam.yaml`), **code duplicates** (AST-normalised
@@ -75,10 +75,19 @@ constant or a value with itself, such as `expect(true, isTrue)`, and so cannot f
 `Timer.periodic`, that `dispose()` never releases;
 `slop-assertion-free-test` — `test`/`testWidgets` bodies that never `expect`, `verify`
 or `check` anything, not even through your own helper functions;
-`slop-setstate-after-async-gap` — `setState` in a Flutter `State` after an `await`
-or in a `Future.then` callback with no `mounted` check, which throws once the screen is closed;
+`slop-setstate-after-async-gap` — `setState` in a Flutter `State` after an `await`,
+in a `Future.then` or `Future.delayed` callback, a post-frame callback, or a `Timer` or
+stream listener nobody can cancel, with no `mounted` check, which throws once the screen is closed;
 `hardcoded-secrets` — API keys, passwords and tokens written into string
-literals, offline and with the value never echoed), and **accessibility** (WCAG 1.1.1 — Flutter
+literals, offline and with the value never echoed;
+`dependency-no-constraint`, `dependency-git-unpinned` and `dependency-insecure-source` — supply-chain hygiene read from `pubspec.yaml` alone, offline: a pub.dev dependency with no constraint or `any`, a `git:` dependency without a commit SHA or tag `ref`, and a `hosted:` or `git:` source on plain `http://` (localhost excepted); `sdk:`, `path:`, overrides and workspace siblings are never flagged.
+`dependency-overrides-in-published` — a `dependency_overrides` entry in a package that can be published (`publish_to` not `none`), one finding per entry; apps with `publish_to: none` and workspace roots/members are never flagged.
+`app-lockfile-not-committed` — an app (`publish_to: none`) whose `pubspec.lock` is missing or not under version control (untracked or in `.gitignore`, checked offline with local git); publishable packages and workspace members are never flagged.
+`insecure-tls-callback` — an `HttpClient.badCertificateCallback` that accepts
+every certificate, and plaintext `http://` URLs in `Uri.parse`/`Uri` outside
+loopback, the Android emulator host and test code;
+`insecure-random` — a `dart:math` `Random()` (not `Random.secure()`) whose value
+provably flows into a token, password, key or nonce, which an attacker can predict), and **accessibility** (WCAG 1.1.1 — Flutter
 images without a semantic label; WCAG 4.1.2 — icon buttons, gesture/ink-well
 with pure icon child, and generic interactive widgets without an accessible name;
 WCAG 3.3.2 — form fields without a label). All on the resolved Dart element model
@@ -95,8 +104,16 @@ single, stable `Rule` interface, so adding a feature never changes the pipeline
 | ✅ Code duplicates (AST-normalised) | ✅ Narrative filler comments (slop-narrative-comment) | ✅ Form field without label (a11y-form-field-label, WCAG 3.3.2) |
 | ✅ Complexity hotspots + health score | ✅ Sequential workflow narration (slop-workflow-narration-comment) | ✅ Interactive widget without semantics (a11y-interactive-semantics, WCAG 4.1.2) |
 | | ✅ Hardcoded secrets (hardcoded-secrets) | |
+| | ✅ TLS bypass and plaintext HTTP (insecure-tls-callback) | |
+| | ✅ Predictable `Random()` for secrets (insecure-random) | |
+| | ✅ Dependency without version constraint (dependency-no-constraint) | |
+| | ✅ Git dependency without fixed ref (dependency-git-unpinned) | |
+| | ✅ Dependency over plaintext http (dependency-insecure-source) | |
+| | ✅ `dependency_overrides` in a publishable package (dependency-overrides-in-published) | |
+| | ✅ App without a committed `pubspec.lock` (app-lockfile-not-committed) | |
 | | ✅ Tautological test assertions (slop-tautological-assertion) | |
 | | ✅ setState after an async gap (slop-setstate-after-async-gap) | |
+| | ✅ LLM-judged slop via your agent session, opt-in (llm-slop, `loam slop --llm`) | |
 | ✅ Architecture-boundary violations (architecture-boundaries) | 🚧 Hallucinated / superfluous abstractions | |
 
 ## What makes it different
@@ -128,9 +145,10 @@ single, stable `Rule` interface, so adding a feature never changes the pipeline
 
 ## Quick start
 
-> **0.1.16.** Twenty analysis rules are live — `unused-public-exports`,
+> **0.1.17.** Twenty-seven analysis rules are live — `unused-public-exports`,
 > `circular-dependencies`, `architecture-boundaries`, `code-duplicates`, `complexity-hotspots`,
-> `hardcoded-secrets`, `slop-empty-catch`, `slop-unjustified-ignore`,
+> `hardcoded-secrets`, `insecure-random`, `insecure-tls-callback`, `dependency-no-constraint`, `dependency-git-unpinned`, `dependency-insecure-source`, `dependency-overrides-in-published`, `app-lockfile-not-committed`, `slop-empty-catch`,
+> `slop-unjustified-ignore`,
 > `slop-narrative-comment`, `slop-workflow-narration-comment`,
 > `slop-placeholder-comment`, `slop-unimplemented-stub`, `slop-tautological-assertion`,
 > `slop-undisposed-resource`, `slop-assertion-free-test`, `slop-setstate-after-async-gap`,
@@ -188,7 +206,7 @@ dart pub global activate --source git https://github.com/silvio-l/loam.git \
 
 ### Use
 
-Available now (twenty live rules — unused exports, circular deps, architecture boundaries, code duplicates, complexity hotspots, slop, a11y):
+Available now (twenty-seven live rules — unused exports, circular deps, architecture boundaries, code duplicates, complexity hotspots, slop, a11y):
 
 ```bash
 loam scan                          # full audit: all active rules, whole repo
@@ -231,6 +249,9 @@ AI-slop scan:
 ```bash
 loam slop                          # AI-slop audit: slop-focused rules only
 loam slop /path/to/project         # same, positional path to project root
+loam slop --llm                    # + llm-slop: open requests to .loam/llm-requests.json
+loam slop --llm --answers a.json   # validate + store the agent's answers (.loam/verdicts.json)
+loam slop --llm --llm-command "<cmd>"  # opt-in headless: run <cmd> per open request (prompt on stdin, JSON verdict on stdout)
 ```
 
 Only what you touched (`scan` and `gate`): the analysis stays project-wide, so
@@ -287,6 +308,13 @@ block too. The baseline is the same for both; a gate that was red only
 because of strict rules turns green after upgrading, so set `profile: strict` to
 keep the old behaviour. See [`docs/developer-guide.md`](./docs/developer-guide.md).
 
+**External tools.** Any tool that writes SARIF (Semgrep, custom_lint, …) can
+feed its findings into the same report, baseline and gate: list the file under
+`sources:` in `loam.yaml` (`- {name: semgrep, sarif: build/semgrep.sarif}`).
+loam only reads the file — generate it before the run. The findings carry the
+source's name as origin and rule prefix (`semgrep/<rule>`); see
+[`docs/developer-guide.md`](./docs/developer-guide.md).
+
 **Updates.** loam.dev keeps itself current without slowing a run: at most once
 a day it checks pub.dev in a detached background process, and the next run
 reports the result on stderr — never on stdout, never touching the exit code.
@@ -295,7 +323,7 @@ How the update lands depends on how loam was installed:
 | Install | What happens |
 |---|---|
 | `dart pub global activate loam` | Updated automatically (`dart pub global activate loam <version>`; pub verifies the archive checksum). |
-| Standalone binary from a GitHub release | Updated automatically: the archive is only used if it matches the release's `.sha256`, then it replaces the binary. |
+| Standalone binary from a GitHub release | Updated automatically: the archive is only used if it matches both the release's `.sha256` and the checksum pinned in the pub.dev package, then it replaces the binary. |
 | Homebrew | Notice only — run `brew upgrade loam` (loam never drives Homebrew for you). |
 | Source checkout, git/path pub install, locally compiled binary | Notice only. |
 
@@ -338,6 +366,7 @@ Machine-readable output for CI and agents, a human-readable report for you:
 --no-open             # html only: don't open the browser (auto-off when piped/CI)
 --no-progress         # suppress the live progress bar (auto-off when piped/CI)
 --timing              # print wall-clock time per phase and per rule to stderr
+--no-analyzer         # scan/gate/baseline/watch: leave out the Dart SDK analyzer diagnostics (analyzer: false in loam.yaml)
 --no-cache            # don't keep the analyzer store in .dart_tool/loam/ (same results)
 --timeout <duration>  # abort a hanging run (default 10m; 90s, 10m, 1h; 0 = off); exit 124
 
@@ -348,9 +377,10 @@ Machine-readable output for CI and agents, a human-readable report for you:
 
 ## Status & roadmap
 
-**0.1.16** — twenty rules live end to end (`unused-public-exports`,
+**0.1.17** — twenty-seven rules live end to end (`unused-public-exports`,
 `circular-dependencies`, `architecture-boundaries`, `code-duplicates`, `complexity-hotspots`,
-`hardcoded-secrets`, `slop-empty-catch`, `slop-unjustified-ignore`,
+`hardcoded-secrets`, `insecure-random`, `insecure-tls-callback`, `dependency-no-constraint`, `dependency-git-unpinned`, `dependency-insecure-source`, `dependency-overrides-in-published`, `app-lockfile-not-committed`, `slop-empty-catch`,
+`slop-unjustified-ignore`,
 `slop-narrative-comment`, `slop-workflow-narration-comment`,
 `slop-placeholder-comment`, `slop-unimplemented-stub`, `slop-tautological-assertion`,
 `slop-undisposed-resource`, `slop-assertion-free-test`, `slop-setstate-after-async-gap`,
@@ -370,7 +400,7 @@ This is a monorepo — everything that makes up loam.dev:
 |---|---|
 | [`packages/loam_cli/`](./packages/loam_cli/) | The Dart CLI (pub.dev package `loam`). The actual tool. |
 | [`web/`](./web/) | Promo / docs website (static, multipage, EN/DE, free-tier). See its [README](./web/README.md). |
-| [`skill/`](./skill/) | Claude skill/plugin that drives `loam` for agents. Scaffold. |
+| [`skill/`](./skill/) | Claude skill/plugin that drives `loam` for agents (JSON output, schema check, gate discipline). |
 | [`assets/brand/`](./assets/brand/) | Logo, colors, terminal banner. See its [README](./assets/brand/README.md). |
 | [`docs/`](./docs/) | Developer & tool guide. |
 

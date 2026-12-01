@@ -1,10 +1,13 @@
 name: Release
 
 # GitHub builds NOTHING for a release (Actions minutes are scarce, issue #15).
-# The native binaries, their .sha256 files, the GitHub-release assets and the
-# Homebrew formula are produced locally by tool/release-local.sh (macOS on the
-# Mac, Linux/Windows on the test-lab VMs). The only job left here publishes
+# The native binaries, their .sha256 files and the Homebrew formula are
+# produced locally by tool/release-local.sh (macOS on the Mac, Linux/Windows on
+# local test VMs); the GitHub release with those files comes with the tag from
+# the maintainers' export, not from this workflow. The only job left here publishes
 # the package to pub.dev via OIDC on the tag push; it compiles no binaries.
+# The package carries release_checksums.json (written by --stage before the
+# tag), the second channel the self-updater checks the archives against.
 
 on:
   push:
@@ -46,6 +49,21 @@ jobs:
       - name: dart pub get
         working-directory: packages/loam_cli
         run: dart pub get
+
+      # The self-updater swaps in a release archive only when this package's
+      # release_checksums.json names its digest (#105). Without the file, or with
+      # the one of an earlier release, every binary update would be refused.
+      - name: Check release checksums
+        working-directory: packages/loam_cli
+        run: |
+          version="$(sed -n 's/^version: *//p' pubspec.yaml | tr -d '[:space:]')"
+          file=release_checksums.json
+          [ -f "$file" ] || { echo "$file missing: run tool/release-local.sh --stage first"; exit 1; }
+          grep -q "\"version\": \"$version\"" "$file" \
+            || { echo "$file is not for $version: stage this release first"; exit 1; }
+          for a in loam-macos-arm64.tar.gz loam-linux-x86_64.tar.gz; do
+            grep -Eq "\"$a\": \"[0-9a-f]{64}\"" "$file" || { echo "$file has no digest for $a"; exit 1; }
+          done
 
       # dart pub publish nutzt in GitHub Actions mit id-token:write automatisch
       # den OIDC-Token. --force überspringt die interaktive Bestätigung. Läuft der

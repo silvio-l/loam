@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:loam/src/analyzer_diagnostics/analyzer_integration.dart';
+
 import '../../bin/loam.dart' as cli;
 
 /// Result of an in-process CLI invocation.
@@ -19,15 +21,31 @@ class CliResult {
 /// Replaces `dart run bin/loam.dart` subprocesses: same code path, same exit
 /// codes and bytes on the streams (no TTY, so no progress or ANSI), without the
 /// JIT start-up cost per invocation.
-Future<CliResult> runCli(List<String> args) async {
+///
+/// The SDK analyzer step never starts a real `dart analyze` here: [analyzerOutput]
+/// is what that process would print (default: no diagnostics). A function
+/// stands in for a failing call (it may throw).
+Future<CliResult> runCli(
+  List<String> args, {
+  Object analyzerOutput = '{"diagnostics":[]}',
+}) async {
   final out = _CapturedStdout();
   final err = _CapturedStdout();
-  final code = await IOOverrides.runZoned(
-    () => cli.run(args),
-    stdout: () => out,
-    stderr: () => err,
-  );
-  return CliResult(code, out.text, err.text);
+  final previous = analyzerProcessRunner;
+  analyzerProcessRunner = (command, workingDirectory) async =>
+      analyzerOutput is String
+      ? analyzerOutput
+      : (analyzerOutput as Future<String> Function())();
+  try {
+    final code = await IOOverrides.runZoned(
+      () => cli.run(args),
+      stdout: () => out,
+      stderr: () => err,
+    );
+    return CliResult(code, out.text, err.text);
+  } finally {
+    analyzerProcessRunner = previous;
+  }
 }
 
 /// Minimal [Stdout] that records everything written to it.

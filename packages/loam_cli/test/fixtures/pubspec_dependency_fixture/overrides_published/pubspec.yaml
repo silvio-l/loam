@@ -1,0 +1,9 @@
+name: published_pkg
+environment:
+  sdk: ^3.0.0
+dependencies:
+  foo: ^1.0.0
+dependency_overrides:
+  foo:
+    path: ../foo
+  bar: ^2.0.0

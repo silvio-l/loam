@@ -26,7 +26,7 @@ class DetectedArchitecture {
 /// Detects architecture **Layers** from the directory structure under `lib/`
 /// (Zero-Config, deterministic, no I/O beyond listing directories).
 ///
-/// Conservative by design (internal-notes: a missing layer is better than
+/// Conservative by design (product rule: a missing layer is better than
 /// a wrong one): only well-known layer directory names directly under `lib/`
 /// count, a directory must contain Dart files, and a result needs at least one
 /// derivable forbidden edge - otherwise nothing is detected. Boundaries

@@ -1,0 +1,6 @@
+name: m
+resolution: workspace
+environment:
+  sdk: ^3.6.0
+dependency_overrides:
+  foo: ^1.0.0

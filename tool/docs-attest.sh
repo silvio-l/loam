@@ -4,7 +4,7 @@
 #   (1) Root-README  (2) CLI-Hilfe (loam --help)  (3) Website web/
 #
 #   docs-attest.sh check     Struktur-Invarianten je Artefakt gegen
-#                            internal-notes. (immer erfüllen)
+#                            der internen Public-Docs-Spec. (immer erfüllen)
 #   docs-attest.sh attest    BEWUSSTE Bestätigung vor dem Push: ALLE Artefakte
 #                            folgen dem Aufbau UND sind inhaltlich aktuell ->
 #                            stempelt den aktuellen HEAD nach .docs-attest.
@@ -14,7 +14,8 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-SPEC="$ROOT/internal-notes"
+SPEC_NAME="public-docs-spec.md" # intern, nicht exportiert
+SPEC="$ROOT/docs/$SPEC_NAME"
 ATTEST="$ROOT/.docs-attest"
 README="$ROOT/README.md"
 CLI="$ROOT/packages/loam_cli/bin/loam.dart"
@@ -34,13 +35,24 @@ antivocab() { perl -ne "print \"  \$.: \$_\" if /$ANTIVOCAB/" "$1" 2>/dev/null |
 fail=0
 note() { echo "  ✗ $1"; fail=1; }
 
-# Public docs may only link files that go into the GitHub export (.ossallowlist: exact files or
-# directory prefixes ending in "/"). The allowlist itself is internal, so in the exported tree
-# the check is skipped and the existence check alone applies there.
-ALLOWLIST="$ROOT/.ossallowlist"
+# Public docs may only link files that go into the GitHub export. The public paths live only in
+# internal-repo (repos/loam.public: exact files or directory prefixes ending in "/").
+# LOAM_PUBLIC_PATHS names the file; otherwise a internal-repo checkout next to the main checkout
+# is used. Without either (exported tree, CI) the check is skipped and the existence check alone applies.
+public_list() {
+  if [ -n "${LOAM_PUBLIC_PATHS:-}" ]; then printf '%s\n' "$LOAM_PUBLIC_PATHS"; return 0; fi
+  local common parent d
+  common="$(git -C "$ROOT" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" || return 0
+  parent="$(dirname "$(dirname "$common")")"
+  for d in internal-repo internal-repo; do  # internal-repo: the checkout's former name
+    if [ -f "$parent/$d/repos/loam.public" ]; then printf '%s\n' "$parent/$d/repos/loam.public"; return 0; fi
+  done
+  return 0
+}
+ALLOWLIST="$(public_list)"
 normpath() { perl -e '@o=(); for (split m{/}, $ARGV[0]) { next if $_ eq "" || $_ eq "."; if ($_ eq "..") { pop @o } else { push @o, $_ } } print join("/", @o)' "$1"; }
 public_path() {
-  [ -f "$ALLOWLIST" ] || return 0
+  [ -n "$ALLOWLIST" ] && [ -f "$ALLOWLIST" ] || return 0
   local p="$1" e
   while IFS= read -r e || [ -n "$e" ]; do
     e="${e%%#*}"; e="${e//[[:space:]]/}"; [ -z "$e" ] && continue
@@ -67,7 +79,7 @@ check_readme() {
   # Pflicht-Marker aus der Spec (Single Source of Truth für den Aufbau)
   # Verwende den exakten Kommentar-Marker (<!-- required:start -->) damit andere
   # Marker-Blöcke (z. B. devguide-required:start) nicht irrtümlich mitgelesen werden.
-  # SPEC ist intern (eingecheckt, aber nicht per .ossallowlist exportiert) -> im GitHub-Export abwesend.
+  # SPEC ist intern (eingecheckt, aber nicht exportiert) -> im GitHub-Export abwesend.
   # Dann Marker-Check überspringen statt unter set -e an awk zu sterben.
   local markers=""
   [ -f "$SPEC" ] && markers="$(awk '/<!-- required:start -->/{f=1;next} /<!-- required:end -->/{f=0} f' "$SPEC" \
@@ -519,17 +531,25 @@ check_pubspec_rules() {
       unused-public-exports)   echo "unused" ;;
       circular-dependencies)   echo "circular" ;;
       code-duplicates)         echo "duplicat" ;;
-      complexity-hotspots)     echo "complexity" ;;
+      complexity-hotspots)     echo "complex" ;;
       hardcoded-secrets)       echo "secrets" ;;
+      insecure-random)         echo "random" ;;
+      insecure-tls-callback)   echo "tls" ;;
+      llm-slop)                echo "llm" ;;
+      dependency-no-constraint) echo "constrain" ;;
+      dependency-git-unpinned) echo "unpinn" ;;
+      dependency-insecure-source) echo "insecur" ;;
+      dependency-overrides-in-published) echo "override" ;;
+      app-lockfile-not-committed) echo "lockfile" ;;
       slop-empty-catch)        echo "catch" ;;
-      slop-narrative-comment)  echo "narrative" ;;
+      slop-narrative-comment)  echo "narrat" ;;
       slop-unjustified-ignore) echo "ignore" ;;
-      slop-workflow-narration-comment) echo "workflow" ;;
-      slop-placeholder-comment) echo "placeholder" ;;
+      slop-workflow-narration-comment) echo "workfl" ;;
+      slop-placeholder-comment) echo "placehold" ;;
       slop-unimplemented-stub) echo "stub" ;;
-      slop-tautological-assertion) echo "assertion" ;;
+      slop-tautological-assertion) echo "assert" ;;
       slop-undisposed-resource) echo "resource" ;;
-      slop-assertion-free-test) echo "assertion" ;;
+      slop-assertion-free-test) echo "assert" ;;
       slop-setstate-after-async-gap) echo "setstate" ;;
       *)                       echo "" ;;
     esac
@@ -589,10 +609,14 @@ check_demo_report_fresh() {
   fi
 
   # (b) jede Live-Rule-ID muss im Demo-Report stehen.
+  # Opt-in-Rules (optInRuleIds, nur mit Flag aktiv) laufen im Default-Scan nicht
+  # und kommen deshalb im Demo-Report nicht vor.
   local live_rules; live_rules="$(live_rule_ids)"
+  local opt_in; opt_in="$(sed -n '/optInRuleIds = {/,/}/p' "$ROOT/packages/loam_cli/lib/src/runner/analysis_runner.dart" | grep -oE "'[a-z][a-z0-9-]*'" | tr -d "'" || true)"
   local rid
   while IFS= read -r rid; do
     [ -z "$rid" ] && continue
+    grep -qx -- "$rid" <<<"$opt_in" && continue
     grep -qF -- "$rid" "$report" \
       || note "demo-report-fresh: Live-Rule '$rid' (fullRegistryIds) fehlt in ${report#$ROOT/} — $hint"
   done <<< "$live_rules"
@@ -601,10 +625,11 @@ check_demo_report_fresh() {
 
 cmd_check() {
   fail=0
-  # public-docs-spec.md ist intern (eingecheckt, nicht per .ossallowlist
+  # public-docs-spec.md ist intern (eingecheckt, nicht
   # exportiert). Vorhanden -> Marker-Checks laufen normal. Fehlt sie (Clone des
   # GitHub-Exports), sichtbar überspringen statt still durchrutschen.
   [ -f "$SPEC" ] || echo "  ⚠ ${SPEC#$ROOT/} nicht vorhanden (intern, nicht exportiert) — Marker-Checks übersprungen." >&2
+  [ -n "$ALLOWLIST" ] || echo "  ⚠ Liste der öffentlichen Pfade (internal-repo repos/loam.public, LOAM_PUBLIC_PATHS) nicht gefunden — Export-Check der Doku-Links übersprungen." >&2
   check_readme; check_cli; check_web; check_pub; check_brand; check_version_sync; check_devguide; check_devguide_rules; check_pubspec_rules; check_demo_report_fresh; check_pubdev_docs; check_i18n; check_privacy_footer; check_shipped_status
   [ "$fail" -eq 0 ] || { echo "Public-Docs-QS (check) fehlgeschlagen." >&2; exit 1; }
   echo "Public-Docs-QS check: ok (README · CLI · web/ · pub.dev · brand-tokens · version-sync · developer-guide · devguide-rules · pubspec-rules · demo-report-fresh · pub-points · i18n · privacy-footer · dist-regression-guard · shipped-status)"

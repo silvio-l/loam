@@ -7,6 +7,7 @@ import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
 import '../../bin/loam.dart' as cli;
+import '../support/fixture_packages.dart';
 import '../support/shared_store.dart';
 
 /// In-process E2E matrix: drives the real CLI entrypoint (`cli.run`) across
@@ -181,6 +182,9 @@ environment:
         'fixtures',
         'a11y_image_label_fixture',
       );
+      // Resolve the flutter_stub dependency first, or the run sees
+      // unresolved widgets and its result depends on test order.
+      await ensureFixtureResolved(f);
       expect(await cli.run(['a11y', '--project-root', f]), 1);
     });
     test('a11y on clean project → exit 0', () async {

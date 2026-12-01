@@ -62,7 +62,17 @@ class ReportPayload {
     this.recommendations = const [],
     this.maxFindings,
     this.baselineDiff,
+    this.llmOpenRequests,
+    this.llmRequestsFile,
   });
+
+  /// Number of open LLM verdict requests (`loam slop --llm`), or `null` when
+  /// the LLM layer was not requested. Only the JSON report surfaces it.
+  final int? llmOpenRequests;
+
+  /// Project-relative path of the written request file, or `null` when none
+  /// was written (no open requests, or the LLM layer was not requested).
+  final String? llmRequestsFile;
 
   /// All findings from the current run, pre-sorted by the [AnalysisRunner].
   final List<Finding> findings;

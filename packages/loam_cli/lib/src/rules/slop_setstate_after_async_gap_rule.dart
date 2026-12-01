@@ -29,7 +29,13 @@ import 'visit_file.dart';
 ///   enclosing block, in the condition of an enclosing `if`/`while`/`?:`, or
 ///   in the `try` body when the call sits in `catch`/`finally`;
 /// - the call sits in a callback passed to `Future.then`, `whenComplete` or
-///   `catchError`.
+///   `catchError`;
+/// - the call sits in a deferred callback that can outlive the `State`: a
+///   closure passed to `Future.delayed`, to `addPostFrameCallback`
+///   (`package:flutter`), or to `Timer(…)`/`Timer.periodic(…)` and
+///   `Stream.listen(…)` (also `onError:`/`onDone:`) when the timer or
+///   subscription is thrown away (a plain expression statement), so nobody can
+///   cancel it in `dispose()`.
 ///
 /// A `mounted` check ends the search without a finding: an earlier statement
 /// `if (…mounted…) return;` (or `throw`, `break`, `continue`, also in a
@@ -44,9 +50,14 @@ import 'visit_file.dart';
 ///
 /// Deliberately **not** reported (unknown control flow): an earlier statement
 /// that contains both an `await` and a `mounted` check, calls inside other
-/// closures (`forEach`, `Future.delayed`, listeners, post-frame callbacks),
-/// awaits on an earlier loop iteration, method tear-offs passed to `then`, and
-/// projects' own wrappers (`safeSetState`) or `setState` overrides.
+/// closures (`forEach`, nested closures inside a deferred callback), timers
+/// and subscriptions kept in a field or collection (assumed cancelled in
+/// `dispose()`), `Listenable.addListener` callbacks (the listenable is usually
+/// owned and disposed by the same `State`), awaits on an earlier loop
+/// iteration, method tear-offs passed to `then` or a deferred callback, and
+/// projects' own wrappers (`safeSetState`) or `setState` overrides. Measured
+/// on two real Flutter apps, kept timers and `addListener` produced only
+/// false positives.
 ///
 /// **Semantic anchor (fingerprint stability):**
 /// `enclosingMemberName:setState:contentHash:n` — content is the normalised
@@ -181,17 +192,25 @@ _Gap _scanPreceding(List<Statement> statements, AstNode child) {
 }
 
 /// Walks from [call] up to the start of its function and decides whether an
-/// async gap precedes it without a `mounted` check.
-_Gap _gapBefore(MethodInvocation call) {
+/// async gap precedes it without a `mounted` check; `callback` names the
+/// deferred callback when that closure is the gap.
+({_Gap gap, _Callback? callback}) _gapBefore(MethodInvocation call) {
   AstNode child = call;
   var parent = call.parent;
   while (parent != null) {
+    if (parent is FunctionBody) {
+      final callback = _deferredCallbackOf(parent);
+      return (
+        gap: callback == null ? _Gap.none : _Gap.async,
+        callback: callback,
+      );
+    }
     final gap = _step(parent, child);
-    if (gap != null) return gap;
+    if (gap != null) return (gap: gap, callback: null);
     child = parent;
     parent = parent.parent;
   }
-  return _Gap.none;
+  return (gap: _Gap.none, callback: null);
 }
 
 /// One step of [_gapBefore]: the verdict at [parent] (coming from [child]),
@@ -213,7 +232,6 @@ _Gap? _step(AstNode parent, AstNode child) => switch (parent) {
   CatchClause(parent: TryStatement(:final body)) => _awaitGap(body, child),
   TryStatement(:final body, :final finallyBlock) =>
     child == finallyBlock ? _awaitGap(body, child) : null,
-  FunctionBody() => _isFutureCallbackBody(parent) ? _Gap.async : _Gap.none,
   _ => null,
 };
 
@@ -235,19 +253,134 @@ _Gap? _conditionGap(Expression condition, AstNode child) {
 _Gap? _awaitGap(AstNode before, AstNode child) =>
     child != before && _containsAwait(before) ? _Gap.async : null;
 
-/// Whether [body] belongs to a closure passed to `Future.then`,
-/// `whenComplete` or `catchError` (positionally or as `onError:`).
-bool _isFutureCallbackBody(FunctionBody body) {
+const _suppressHint =
+    'suppress with `// loam-ignore: slop-setstate-after-async-gap – <reason>`.';
+
+const _awaitRemedy =
+    'Check `mounted` right after the `await` (`if (!mounted) return;`) or '
+    'wrap the call (`if (mounted) setState(…)`). If the state provably '
+    'outlives the future, $_suppressHint';
+
+const _callbackRemedy =
+    'Check `mounted` first in the callback (`if (!mounted) return;`) or wrap '
+    'the call (`if (mounted) setState(…)`).';
+
+/// The kinds of deferred callbacks a `setState` call can sit in.
+enum _Callback {
+  /// `Future.then`, `whenComplete` or `catchError`.
+  future('after an async gap', _awaitRemedy),
+
+  /// `Future.delayed(…, () {…})`: it cannot be cancelled.
+  delayed(
+    'in a `Future.delayed` callback',
+    '$_callbackRemedy If the state provably outlives the delay, '
+        '$_suppressHint',
+  ),
+
+  /// `Timer(…)` or `Timer.periodic(…)` whose timer is thrown away.
+  timer(
+    'in a `Timer` callback whose timer is never kept',
+    '$_callbackRemedy Or keep the timer in a field and cancel it in '
+        '`dispose()`.',
+  ),
+
+  /// `stream.listen(…)` whose subscription is thrown away.
+  listen(
+    'in a stream listener whose subscription is never kept',
+    '$_callbackRemedy Or keep the subscription in a field and cancel it in '
+        '`dispose()`.',
+  ),
+
+  /// `addPostFrameCallback(…)` of Flutter's scheduler binding.
+  postFrame(
+    'in a post-frame callback',
+    '$_callbackRemedy The state can be disposed before the frame ends.',
+  );
+
+  const _Callback(this.where, this.remedy);
+
+  /// Where the call runs, as the finding message names it.
+  final String where;
+
+  /// How to fix the finding.
+  final String remedy;
+}
+
+/// The deferred callback whose closure owns [body], or `null` when [body]
+/// is no such closure (positionally or as a named argument such as
+/// `onError:`/`onDone:`).
+_Callback? _deferredCallbackOf(FunctionBody body) {
   final closure = body.parent;
-  if (closure is! FunctionExpression) return false;
+  if (closure is! FunctionExpression) return null;
   var argument = closure.parent;
   if (argument is NamedArgument) argument = argument.parent;
-  final invocation = argument?.parent;
-  return argument is ArgumentList &&
-      invocation is MethodInvocation &&
-      _futureCallbacks.contains(invocation.methodName.name) &&
-      _isFutureMethod(invocation.methodName.element);
+  if (argument is! ArgumentList) return null;
+  return switch (argument.parent) {
+    MethodInvocation(:final methodName) && final call => _methodCallback(
+      call,
+      methodName,
+    ),
+    InstanceCreationExpression(:final constructorName) && final creation =>
+      _constructorCallback(creation, constructorName),
+    _ => null,
+  };
 }
+
+_Callback? _methodCallback(MethodInvocation call, SimpleIdentifier name) {
+  final element = name.element;
+  if (_futureCallbacks.contains(name.name) && _isFutureMethod(element)) {
+    return _Callback.future;
+  }
+  if (name.name == 'listen' &&
+      _isDartAsyncMember(element, 'Stream') &&
+      _isDiscarded(call)) {
+    return _Callback.listen;
+  }
+  if (name.name == 'addPostFrameCallback' && _isFlutterMember(element)) {
+    return _Callback.postFrame;
+  }
+  return null;
+}
+
+_Callback? _constructorCallback(
+  InstanceCreationExpression creation,
+  ConstructorName constructorName,
+) {
+  final element = constructorName.element;
+  final named = constructorName.name?.name;
+  if (_isDartAsyncMember(element, 'Future') && named == 'delayed') {
+    return _Callback.delayed;
+  }
+  if (_isDartAsyncMember(element, 'Timer') &&
+      (named == null || named == 'periodic') &&
+      _isDiscarded(creation)) {
+    return _Callback.timer;
+  }
+  return null;
+}
+
+/// Whether [element] is a member of the `dart:async` class [className]
+/// (an override in a subclass, such as a custom `Stream`, does not count).
+bool _isDartAsyncMember(Element? element, String className) {
+  final owner = element?.enclosingElement;
+  return owner is InterfaceElement &&
+      owner.name == className &&
+      element!.library?.uri.toString() == 'dart:async';
+}
+
+/// Whether [element] is declared in `package:flutter`.
+bool _isFlutterMember(Element? element) {
+  final uri = element?.library?.uri;
+  return uri != null &&
+      uri.scheme == 'package' &&
+      uri.pathSegments.isNotEmpty &&
+      uri.pathSegments.first == 'flutter';
+}
+
+/// Whether the value of [expression] is thrown away (a plain expression
+/// statement), so the timer or subscription can never be cancelled.
+bool _isDiscarded(Expression expression) =>
+    expression.parent is ExpressionStatement;
 
 class _MountedFinder extends RecursiveAstVisitor<void> {
   bool found = false;
@@ -302,10 +435,11 @@ class _SetStateVisitor extends RecursiveAstVisitor<void> {
       return;
     }
     if (!_isFlutterStateSetState(node.methodName.element)) return;
-    if (_gapBefore(node) == _Gap.async) _addFinding(node);
+    final (:gap, :callback) = _gapBefore(node);
+    if (gap == _Gap.async) _addFinding(node, callback);
   }
 
-  void _addFinding(MethodInvocation node) {
+  void _addFinding(MethodInvocation node, _Callback? callback) {
     final anchor = _anchors.next(
       '${enclosingMemberName(node)}:setState',
       normalizedSource(node),
@@ -326,15 +460,12 @@ class _SetStateVisitor extends RecursiveAstVisitor<void> {
         line: location.lineNumber,
         column: location.columnNumber,
         message:
-            '`setState` runs after an async gap without a `mounted` check — '
-            'if the screen was closed meanwhile, it throws.',
+            '`setState` runs ${callback?.where ?? 'after an async gap'} '
+            'without a `mounted` check — if the screen was closed meanwhile, '
+            'it throws.',
         fingerprint: fingerprint,
         kind: 'setstate-after-async-gap',
-        remedy:
-            'Check `mounted` right after the `await` (`if (!mounted) '
-            'return;`) or wrap the call (`if (mounted) setState(…)`). If the '
-            'state provably outlives the future, suppress with '
-            '`// loam-ignore: slop-setstate-after-async-gap – <reason>`.',
+        remedy: callback?.remedy ?? _awaitRemedy,
       ),
     );
   }

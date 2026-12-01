@@ -96,7 +96,9 @@ class MarkdownReporter implements Reporter {
       for (final f in fileFindings) {
         final line = f.line.toString();
         final severity = f.severity.name;
-        final rule = f.ruleId;
+        final rule = f.origin == FindingOrigin.loam
+            ? f.ruleId
+            : '${f.ruleId} (${f.origin.name})';
         final message = _escapePipe(f.message);
         final remedy = _escapePipe(f.remedy ?? '—');
         buf.writeln('| $line | $severity | $rule | $message | $remedy |');

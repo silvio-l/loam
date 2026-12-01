@@ -1,0 +1,4 @@
+# Fixture code mirrors real app code; the repo's style lints do not apply here.
+linter:
+  rules:
+    public_member_api_docs: false

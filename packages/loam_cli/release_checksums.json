@@ -1,0 +1,8 @@
+{
+  "version": "0.1.17",
+  "sha256": {
+    "loam-linux-x86_64.tar.gz": "2f550f593bc91315f83b986ee23d585dcf30c222b21cc0cd86f9955b505acf8b",
+    "loam-macos-arm64.tar.gz": "e0e224aaa48390238a637fb7ac901144ceac32190b28146e29dbb86f74b8999a",
+    "loam-windows-x86_64.zip": "0ce653e07b31e37ea3912285d46fb5e15413f42548779a6a5c53b3eaee0933bb"
+  }
+}

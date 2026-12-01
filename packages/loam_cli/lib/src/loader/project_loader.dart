@@ -18,7 +18,7 @@ export 'stack_profile.dart';
 /// reachable via [ResolvedUnitResult.libraryElement]); in a parse-only load
 /// ([ProjectLoader.load] with `parseOnly: true`) only the [parsed] unit. Both
 /// carry the normalised absolute [path] and the [isUnderLib] flag that
-/// distinguishes `lib/` surface from `bin/`/`test/`/`tool/` files.
+/// distinguishes `lib/` surface from `bin/`/`test/`/`integration_test/`/`tool/` files.
 class LoadedFile {
   /// Creates a [LoadedFile] for a resolved unit.
   const LoadedFile({
@@ -126,7 +126,9 @@ class ProjectLoadResult {
 }
 
 /// Loads a Dart package from [projectRoot] and resolves all Dart source files
-/// found under `lib/`, `bin/`, `test/`, and `tool/`.
+/// found under `lib/`, `bin/`, `test/`, `integration_test/`, and `tool/`.
+/// All rules run on `integration_test/` exactly as on `test/`; `loam.yaml`
+/// excludes apply unchanged.
 ///
 /// Uses the `analyzer` package's [AnalysisContextCollection] to build a full
 /// element model — no String/Regex heuristics (Invariant 1: Semantics before
@@ -431,7 +433,7 @@ class ProjectLoader {
   /// Collects absolute normalised paths of all `*.dart` files under the
   /// standard source directories of a Dart package.
   List<String> _collectDartFiles(String root) {
-    const sourceDirs = ['lib', 'bin', 'test', 'tool'];
+    const sourceDirs = ['lib', 'bin', 'test', 'integration_test', 'tool'];
     final files = <String>[];
 
     for (final dir in sourceDirs) {

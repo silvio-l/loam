@@ -1,7 +1,7 @@
 /// loam.dev — codebase intelligence & anti-AI-slop for Dart/Flutter.
 ///
-/// Public library surface. See internal-notes for the canonical vocabulary
-/// and PRD (`internal-notes`) for the architecture.
+/// Public library surface: the `loam` analysis pipeline (loader, rules,
+/// baseline, gate and reporters) for Dart/Flutter projects.
 library;
 
 export 'src/command/loam_command.dart';

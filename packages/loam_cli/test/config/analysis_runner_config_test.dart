@@ -11,6 +11,7 @@ import '../support/shared_store.dart';
 
 void main() {
   useSharedAnalyzerStore();
+  analyzerSwitchTests();
 
   final fixturePath = p.normalize(
     p.join(
@@ -49,6 +50,35 @@ void main() {
     final configVersion = AnalysisRunner.rulesetVersionForConfig(config);
     // Toggling a rule changes activeRuleIds → different hash → different version
     expect(configVersion, isNot(equals(defaultVersion)));
+  });
+
+  test('finding-relevant config values change rulesetVersion', () {
+    final base = AnalysisRunner.rulesetVersionForConfig(
+      const LoamConfig.defaults(),
+    );
+    LoamConfig cfg({
+      List<String> sourceDirs = kDefaultSourceDirs,
+      bool skipBoilerplate = true,
+      List<String> methods = const [],
+      List<String> annotations = const [],
+    }) => LoamConfig(
+      ruleToggles: const {},
+      ignoreGlobs: const [],
+      sourceDirs: sourceDirs,
+      skipBoilerplate: skipBoilerplate,
+      boilerplateMethods: methods,
+      reservedAnnotations: annotations,
+    );
+    String v(LoamConfig c) => AnalysisRunner.rulesetVersionForConfig(c);
+
+    expect(v(cfg(sourceDirs: ['lib', 'bin', 'tool'])), isNot(base));
+    expect(v(cfg(skipBoilerplate: false)), isNot(base));
+    expect(v(cfg(methods: ['build'])), isNot(base));
+    expect(v(cfg(annotations: ['api'])), isNot(base));
+    // Order of list values never changes findings, so never the hash.
+    expect(v(cfg(methods: ['a', 'b'])), equals(v(cfg(methods: ['b', 'a']))));
+    // Defaults spelled out keep the plain hash (no needless baseline break).
+    expect(v(cfg()), equals(base));
   });
 
   test('activeRuleIdsForConfig excludes disabled rules', () {
@@ -105,4 +135,14 @@ void main() {
       );
     },
   );
+}
+
+void analyzerSwitchTests() {
+  test('the analyzer switch changes rulesetVersion', () {
+    const config = LoamConfig.defaults();
+    expect(
+      AnalysisRunner.rulesetVersionForConfig(config, includeAnalyzer: false),
+      isNot(AnalysisRunner.rulesetVersionForConfig(config)),
+    );
+  });
 }

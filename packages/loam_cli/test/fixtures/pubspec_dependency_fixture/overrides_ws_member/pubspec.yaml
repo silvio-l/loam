@@ -1,0 +1,7 @@
+name: ws_root
+environment:
+  sdk: ^3.6.0
+workspace:
+  - packages/m
+dependency_overrides:
+  foo: ^1.0.0

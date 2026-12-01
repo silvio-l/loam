@@ -39,6 +39,75 @@ only truly identical findings in the same scope are told apart by order.
 
 Three levels, in descending order: `error` · `warning` · `info`.
 
+Findings forwarded from the SDK analyzer (`origin: analyzer`, adapter in
+`lib/src/analyzer_diagnostics/`) map the
+`severity` of `dart analyze --format=json` deterministically: `ERROR` → `error`,
+`WARNING` → `warning`, `INFO` → `info`; any other value (unknown, missing,
+different case) → `info`. Their `ruleId` is `analyzer/<code>` (e.g.
+`analyzer/unused_import`), `kind` is `analyzer-diagnostic`, and `remedy` is the
+diagnostic's `correctionMessage` or a standard text. The fingerprint anchor is
+the code plus the trimmed source line (or the message), never the line number.
+Empty, broken or unexpected analyzer output yields no findings and a warning,
+never an exception.
+
+`loam scan`, `gate`, `baseline` and `watch` run `dart analyze --format=json`
+by default and merge the result into the findings of the loam rules. Turn it
+off with `--no-analyzer` or `analyzer: false` in `loam.yaml` (the flag wins).
+If `dart` is missing or the call fails, the run continues without analyzer
+findings and prints a hint on stderr that names the fix. Merging rules:
+
+- The same location (file, line, rule ID) never appears twice.
+- An analyzer diagnostic is dropped when a loam rule already reports the same
+  file and line: `empty_catches` → `slop-empty-catch`, `cancel_subscriptions`
+  and `close_sinks` → `slop-undisposed-resource`.
+- `ignore:` globs of `loam.yaml` apply; `// ignore:` comments are honoured by
+  `dart analyze` itself.
+- Analyzer findings share `baseline.json` and the ratchet. In the gate they
+  belong to the `core` profile (a new analyzer finding fails the ratchet).
+  `baseline.json` records no `origin`. The switch is part of the `ruleset@…`
+  hash, so a baseline written with another setting (or before the analyzer
+  joined the scan) shows the ruleset mismatch warning; write and check the
+  baseline with the same setting.
+
+#### External finding sources (`sources:`)
+
+The analyzer is the first adapter behind the `FindingAdapter` interface
+(`lib/src/adapters/finding_adapter.dart`): a source only delivers findings — no
+start/stop hooks, no state between runs. Any other tool joins the same way
+through a SARIF 2.1.0 file it wrote **before** the run; loam reads the file and
+never starts the tool:
+
+```yaml
+sources:
+  - name: semgrep              # origin of the findings, prefix of their rule IDs
+    sarif: build/semgrep.sarif # relative to this loam.yaml
+```
+
+- `name`: lowercase letters, digits, `-`, `_`; unique; not `loam` or
+  `analyzer`. Findings get `origin: <name>` and `ruleId: <name>/<ruleId>`,
+  `kind: external-finding`; reporters, baseline and gate treat them like any
+  other finding.
+- Location: the first `physicalLocation` of a result. A relative URI resolves
+  against its `uriBaseId` (from `originalUriBaseIds`) or else the project
+  root; `file:` URIs work too. Results outside the project root are dropped.
+- Severity: the result's `level`, else the rule's
+  `defaultConfiguration.level`, else `warning`: `error` → `error`, `warning`
+  → `warning`, `note`/`none` → `info`. `remedy` is the rule's `help.text` or
+  a standard text. The fingerprint anchor is the rule plus the trimmed source
+  line (or the message), never the line number.
+- A missing or broken file never aborts `scan` or `gate`: the source is
+  skipped with a hint on stderr. `baseline --write/--update/--prune` refuse to
+  run then, so frozen entries are not lost.
+- Sources are active in `scan`, `gate`, `baseline` and `watch`; a nearer
+  `loam.yaml` replaces an entry of the same name. Name and path are part of
+  the `ruleset@…` hash. In the gate, source findings belong to the `core`
+  profile, like analyzer findings.
+
+**Merge order and dedup** (one rule for every source): loam's own findings
+first, then the analyzer, then the `sources:` entries in file order. A finding
+whose location key (file, line, rule ID) is already present is dropped, so the
+earlier one wins. `ignore:` globs apply to every source.
+
 ### Rule
 
 A **Rule** is one analysis unit behind the shared `Rule` interface. Each capability
@@ -66,12 +135,20 @@ Currently active rules:
 | `code-duplicates` | Structurally identical code blocks over the resolved AST (token-normalised, Rabin-Karp clustered); detects Type-1 (exact) and Type-2 (renamed identifiers/literals) duplicates project-wide. One finding per cluster listing all locations, with a stable fingerprint that survives line shifts. |
 | `complexity-hotspots` | Cyclomatic and cognitive complexity per executable (function, method, constructor, accessor); flags hotspots above documented, conservative thresholds. Aggregated by `loam health` (together with project-wide finding load) into a composite Health-Score (0–100) and Grade (A–F). |
 | `hardcoded-secrets` | API keys, passwords and tokens written into string literals. Two paths: (1) known provider formats anywhere in a literal (AWS access key id, GitHub token, Stripe live secret key, Google API key, Slack token, Anthropic/OpenAI key, PEM private key with a key body) — severity: error; (2) a literal on a credential-named site (variable, named argument, assignment target or map key such as password, apiKey, clientSecret, authToken) whose value is at least 8 characters, whitespace-free, not a placeholder and passes an entropy check — severity: warning. Category: slop. The value is never echoed: message, report, baseline and fingerprint carry only the site name or provider label. Fix: read the credential at runtime (`String.fromEnvironment`, `Platform.environment`, secret store) and rotate it if it was committed. What it deliberately does NOT catch: placeholders and samples (changeme, your-key, example, angle-bracket tokens), env-var names (`API_KEY`), storage-key names (`'auth_token'`), env reads and fallbacks (`a ?? 'x'`), interpolated strings, test/fixture/`example/` code, generated files and `firebase_options.dart`. |
+| `insecure-random` | A dart:math Random() or Random(seed) instance creation (resolved on the element model, never by name; Random.secure() is never flagged) whose value provably flows, within the same declaration, into a secret-named sink: a variable or field declaration or assignment, an argument bound to a parameter, a string map key, or the result (return/=>) of a function, method or getter whose name *ends* in password, passphrase, secret, nonce, salt, otp, credential, apiKey, token after another word (not handle/request/page/next/… tokens), key after api/private/secret/access/auth/signing/encryption/session/aes/hmac/…, or code after verification/reset/otp/…. Sources are the creation itself and variables, fields or top-level variables of the same file holding it; the value is followed through any expression that contains it and through local variables it is written into (initializer, assignment, bytes[i] = …, buffer.write(…), list.add(…), list.shuffle(rng)). One finding per Random() creation, at the creation. Severity: warning. Category: slop. Profile: strict. Not reported: names that merely contain a secret word (tokenLength, passwordHint), a bare token, key or code, any …Id (sessionId is often a log correlation id), Random values themselves, Random objects received as parameters, values crossing into other files, and test, fixture and example code (same exemptions as hardcoded-secrets). Needs the resolved element model, so it is not part of the parse-only loam slop fast path. |
+| `insecure-tls-callback` | Code that switches off transport security, on the resolved element model. Two paths: (1) an assignment to `badCertificateCallback` of `dart:io`'s `HttpClient` (plain, in a cascade, or in an `HttpOverrides.createHttpClient` override) whose function returns the literal true on every path — an arrow `=> true`, a block whose every return is `return true;` with no throw, or a tear-off of such a function in the same file — severity: error; (2) a plaintext `http://` URL written as a literal into `Uri.parse`, `Uri.tryParse`, `Uri.http(...)` or `Uri(scheme: 'http', host: ...)` — severity: warning. Category: slop. Profile: strict. Fix: remove the callback (or pin the certificate and return false for everything else) and use `https://`. What it deliberately does NOT catch: callbacks that check host, port or certificate, loopback and emulator hosts (localhost, `*.localhost`, `127.0.0.0/8`, `::1`, `0.0.0.0`, `10.0.2.2`), URLs whose host is not a literal (`'http://$host'`), URLs on port 0 (placeholders for an in-process handler), a bypass inside `if (kDebugMode)`, other classes with a `badCertificateCallback` setter, test code (`test/`, `integration_test/`, `test_driver/`, `*_test.dart`) and generated files. |
+| `llm-slop` | Opt-in (only with the `--llm` flag, never in a default run): functions, methods, getters and setters with a body of six or more lines, judged through cached LLM verdicts (`.loam/verdicts.json`, keyed by code hash + `prompt@N`). A finding exists only for a stored verdict labelled slop with score ≥ 0.7; code without a verdict is "open" (no finding, counted in the JSON report as `llm.openRequests`). loam never calls a model: the agent session answers `.loam/llm-requests.json` (ADR-0009). Severity: warning. Category: slop. Profile: strict. |
+| `dependency-no-constraint` | A hosted dependency in dependencies/dev_dependencies without constraint or with any; sdk:, path:, git:, overrides and workspace siblings are exempt. Reads pubspec.yaml (and plain-path workspace members) through the shared parsePubspec model, not Dart sources; marked ResolutionFreeRule, so parse-only runs stay fast. Fingerprint anchor: section, package and kind. |
+| `dependency-git-unpinned` | A git: dependency without a fixed ref (40-char SHA or tag like v1.2.3). Reads pubspec.yaml (and plain-path workspace members) through the shared parsePubspec model, not Dart sources; marked ResolutionFreeRule, so parse-only runs stay fast. Fingerprint anchor: section, package and kind. |
+| `dependency-insecure-source` | A hosted: or git: URL on http:// (error); localhost, 127.0.0.1 and ::1 are exempt. Reads pubspec.yaml (and plain-path workspace members) through the shared parsePubspec model, not Dart sources; marked ResolutionFreeRule, so parse-only runs stay fast. Fingerprint anchor: section, package and kind. |
+| `dependency-overrides-in-published` | A dependency_overrides entry (one finding each) in a publishable package: publish_to is not none (same test as StackProfile.isPublishable). Apps with publish_to: none, workspace roots and resolution: workspace members are exempt. Reads pubspec.yaml through the shared parsePubspec model, not Dart sources; marked ResolutionFreeRule. Fingerprint anchor: section, package and kind. |
+| `app-lockfile-not-committed` | An app (publish_to: none, not a resolution: workspace member) whose pubspec.lock is missing (kind missing) or exists but git does not track it (kind not-committed: untracked or ignored). One finding on pubspec.yaml. The tracking check runs the local git ls-files --error-unmatch offline; outside a git work tree or without a git binary only the missing case is reported. Publishable packages are exempt. Reads no Dart sources; marked ResolutionFreeRule. Severity: warning. Profile: strict. Fingerprint anchor: kind. |
 | `slop-assertion-free-test` | A `test(…)` or `testWidgets(…)` (resolved to `package:test` / `flutter_test`, also inside `group(…)`) whose body never asserts: no `expect(…)`, `expectLater(…)`, `fail(…)`, `markTestSkipped(…)`, `expectAsync*`, `verify*` (mockito/mocktail), `check(…)` (`package:checks`), assert statement or throw in the body — neither directly nor in a project function it calls (resolved in the loaded files, up to 3 hops, cycle-safe). The test name claims a behaviour that nothing checks. Calls into other packages (`tester.pumpWidget`, …) are not assertions; a call of a function-typed parameter, field or variable counts as one, because the check lives where the callback is supplied (test wrappers like `appTest(name, body)`). Severity: info. Category: slop. Profile: strict. Not flagged: tests with a `skip:` argument and generated files. If the point is "does not throw", write `expect(() => …, returnsNormally)`; a project helper that asserts under another name goes under `slop_assertion_free_test.assertion_functions` in `loam.yaml`. Tests are only checked when they are not ignored (the `test/**` glob in `ignore:` excludes them). |
 | `slop-empty-catch` | catch blocks whose body is empty (`{}`) or contains only comments — both silently swallow exceptions. Severity: warning. Category: slop. The official `empty_catches` lint already covers the literal `{}`; loam adds the comment-only variant that AI agents commonly produce and the project-wide gate. `catch (_) {}` with a literally empty body is the deliberate way to ignore an error and is not flagged. Conservative allowlist: any rethrow, throw, or logging call in the body suppresses the finding (all produce at least one statement). Generated files are skipped automatically. What it deliberately does NOT catch: bodies with any non-comment statement (rethrow, throw, logging call, or any other executable code). |
 | `slop-unjustified-ignore` | `// ignore:` and `// ignore_for_file:` directives with no written justification — either inline (text after the lint names, separated by ` – ` or similar) or on the immediately preceding comment line. Severity: info. Category: slop. Generated files (.g.dart, .freezed.dart, etc.) are skipped automatically. What it deliberately does NOT catch: directives that have any non-empty text after the lint-name list (inline reason), directives whose preceding line contains any `//` comment (accepted as a reason), and directives in generated files. |
 | `slop-narrative-comment` | `//` comments that add no information beyond what the code already shows. Declaration-adjacent: immediately before a declaration, normalised text restates the declaration name (e.g. `// build` before `void build()`) or belongs to a fixed restatement list ("constructor", "getter", "setter", "build method") or `the <name> method/widget` patterns. Context-free (anywhere in the file): decorative banner/divider comments (`// ====`, `// ****** SECTION ******`), bare structural category labels ("main logic", "helper function", "error handling", …), emoji-only decoration, redundant end-of-block markers (`// end if`, `// End processOrder`), and vague TODOs with no concrete action, condition, or reference (a TODO with real substance, e.g. `// TODO: handle null case when userId is missing (see #123)`, is never flagged). Severity: info. Category: slop. Generated files (.g.dart, .freezed.dart, etc.) are skipped automatically. What it deliberately does NOT catch: `///` Dart-doc comments (never flagged), block comments, plain hyphen dividers (`// ---------------`) — a common, legitimate section-separator convention, not AI-slop — and `//` comments with informative text that does not match any of the fixed categories above (no fuzzy heuristic quality scoring). |
 | `slop-placeholder-comment` | A `//` or `/* */` comment whose **whole text** is a stand-in for code that is not there: `// ... rest of code`, `// ... existing code ...`, `// ... other methods`, `// rest of the implementation here`, `// existing code remains unchanged`, `// your code here`, `// add implementation here`. The visible trace of a truncated AI edit. Severity: warning. Category: slop. Profile: strict. Not flagged: `///` doc comments, a bare `// ...`, and any longer sentence that merely mentions the rest of the code. Generated files are skipped. |
-| `slop-setstate-after-async-gap` | setState(…) calls resolved to Flutter's State.setState (package:flutter, never by name), on this/super or without a target, that can run after the state was unmounted: after an await (or await for) in an earlier statement of the same or an enclosing block, after an await in an enclosing if/while/?: condition, in catch/finally of a try whose body awaits, or in a callback passed to Future.then/whenComplete/catchError. A mounted check in between ends the search: an earlier if (…mounted…) return; (or throw/break/continue, also as a block) and an enclosing if (mounted …), mounted ? … : … or mounted && …; context.mounted counts too. Severity: warning. Category: slop. Profile: strict. Deliberately conservative — not reported: an earlier statement that both awaits and checks mounted, a branch that awaits and then always returns, calls inside other closures (forEach, Future.delayed, listeners, post-frame callbacks), awaits on an earlier loop iteration, tear-offs passed to then, and projects' own wrappers (safeSetState) or setState overrides. The guard analysis follows the idea of the official use_build_context_synchronously lint, which covers BuildContext but not setState. Needs the resolved element model, so it is not part of the parse-only loam slop fast path. |
+| `slop-setstate-after-async-gap` | setState(…) calls resolved to Flutter's State.setState (package:flutter, never by name), on this/super or without a target, that can run after the state was unmounted: after an await (or await for) in an earlier statement of the same or an enclosing block, after an await in an enclosing if/while/?: condition, in catch/finally of a try whose body awaits, in a callback passed to Future.then/whenComplete/catchError, or in a deferred callback: a closure passed to Future.delayed or addPostFrameCallback, or to Timer(…)/Timer.periodic(…)/Stream.listen(…) (also onError:/onDone:) whose timer or subscription is thrown away (a plain expression statement), so dispose() can never cancel it. A mounted check in between ends the search: an earlier if (…mounted…) return; (or throw/break/continue, also as a block) and an enclosing if (mounted …), mounted ? … : … or mounted && …; context.mounted counts too. Severity: warning. Category: slop. Profile: strict. Deliberately conservative — not reported: an earlier statement that both awaits and checks mounted, a branch that awaits and then always returns, calls inside other closures (forEach, closures nested inside a deferred callback), timers and subscriptions kept in a field or collection (assumed cancelled in dispose()), Listenable.addListener callbacks (the listenable is usually owned and disposed by the same State), awaits on an earlier loop iteration, tear-offs passed to then or a deferred callback, and projects' own wrappers (safeSetState) or setState overrides. The guard analysis follows the idea of the official use_build_context_synchronously lint, which covers BuildContext but not setState. Needs the resolved element model, so it is not part of the parse-only loam slop fast path. |
 | `slop-tautological-assertion` | expect/expectLater calls (resolved to package:test, flutter_test or matcher) that cannot fail: a constant literal — true, 1, 'a', null, or a collection/record literal made only of constants — against a literal, equals(<constant>) or one of isTrue/isFalse/isNull/isNotNull/isEmpty/isNotEmpty, or the same variable compared with itself (expect(x, x), expect(x, equals(x))). Severity: warning. Category: slop. Profile: core. Not reported: collection literals with identifiers, for/if elements or spreads, records with identifiers, interpolated strings, repeated calls (expect(next(), next())) and expect(x, isTrue). Needs the resolved element model, so it is not part of the parse-only loam slop fast path. |
 | `slop-unimplemented-stub` | A top-level function, method, getter or setter in a source directory (`lib/`, `bin/`; `source_dirs`) whose entire body is `throw UnimplementedError(…)`, matched by name on the parse tree. Severity: warning. Category: slop. Profile: strict. Not flagged: a throw among other statements (e.g. a `default:` branch), members of abstract or sealed classes and mixins (template methods), classes extending `PlatformInterface` (the Flutter plugin template; a chain that leaves the file counts when the first foreign superclass is named `…Platform` or the file imports a `…platform_interface` library), tests, tools and generated files. |
 | `slop-undisposed-resource` | A field of a Flutter State subclass, or of a class that declares its own dispose(), that the class creates itself (field initializer, or an assignment in initState, a constructor or any other member, from an instance creation or a static factory such as Timer.periodic) and that dispose() never releases. The resolved field type must offer a no-argument dispose, close or cancel (own or inherited, looked up on the element model; OverlayPortalController has none and is never flagged). close/cancel count only when the Dart SDK or a third-party package declares them: Flutter's and the project's own controllers use them for state changes such as MenuController.close(). Released means: the field is referenced anywhere in dispose() or in a method of the class that dispose() calls or tears off, directly or transitively (direct call, list, loop, ?.). Not flagged: values from constructor parameters, widget.x, provider/ref/context lookups, fields that also receive a non-created value, static fields, late fields never assigned a created value. Severity: warning. Category: slop. Profile: strict. Generated files are skipped. |
@@ -111,7 +188,7 @@ hint line and never change the exit code.
 | Profile | Blocks | Rules |
 |---|---|---|
 | `core` (default) | rules with a near-zero false-positive rate | `circular-dependencies`, `architecture-boundaries`, `unused-public-exports`, `slop-empty-catch`, `slop-tautological-assertion`, `slop-unjustified-ignore`, `hardcoded-secrets` |
-| `strict` | every rule | `core` plus `slop-narrative-comment`, `slop-workflow-narration-comment`, `slop-placeholder-comment`, `slop-setstate-after-async-gap`, `slop-unimplemented-stub`, `slop-undisposed-resource`, `slop-assertion-free-test`, `code-duplicates`, `complexity-hotspots`, `a11y-form-field-label`, `a11y-icon-button-label`, `a11y-image-label`, `a11y-interactive-semantics` |
+| `strict` | every rule | `core` plus `insecure-random`, `slop-narrative-comment`, `slop-workflow-narration-comment`, `slop-placeholder-comment`, `slop-setstate-after-async-gap`, `slop-unimplemented-stub`, `slop-undisposed-resource`, `slop-assertion-free-test`, `insecure-tls-callback`, `dependency-no-constraint`, `dependency-git-unpinned`, `dependency-insecure-source`, `code-duplicates`, `complexity-hotspots`, `a11y-form-field-label`, `a11y-icon-button-label`, `a11y-image-label`, `a11y-interactive-semantics` |
 
 Choose with `loam gate --profile strict` or `profile: strict` in `loam.yaml`; the
 command line wins. Because the baseline and the `ruleset@…` hash do not depend on
@@ -139,7 +216,7 @@ lexicographically for determinism. The block is not shown on a clean run (no
 Findings ⇒ no empty-noise block).
 
 Recommendations are **curated, not LLM-generated** — a hand-written,
-versioned guidance corpus (`guidance@ver`, currently `guidance@v2`) keyed by
+versioned guidance corpus (`guidance@ver`, currently `guidance@v5`) keyed by
 `ruleId`, with no LLM call in the scan/gate path (Invariant 2). The text is
 addressed to the AI agent consuming loam.dev's output, and explicitly asks the
 agent to propose the relevant recommendations to its user for their
@@ -168,6 +245,14 @@ the tool version. When the ruleset version changes (a rule is added or its logic
 updated), the gate warns and suggests a baseline refresh; when such a gate turns
 red it says that the new findings may come from the changed ruleset. There is no
 silent rule-version drift.
+
+The hash also covers the config options that change which findings are produced
+(`source_dirs`, `code_duplicates.boilerplate`/`boilerplate_methods`,
+`unused_public_exports.annotations`,
+`slop_assertion_free_test.assertion_functions`, `layers`/`boundaries`), but only
+when they differ from the defaults. Changing one of them makes existing baselines
+report "rulesetVersion differs" once; `loam baseline --update` refreshes them. A
+project without such options keeps its hash.
 
 **Version pin and auto-update.** Without a pin, loam updates itself in the
 background (see the README, section *Updates*), and the first run on the new
@@ -208,7 +293,7 @@ with `--no-cache` or `cache: false`.
 `slop-unjustified-ignore`, `slop-workflow-narration-comment`) read nothing but
 its parsed syntax tree. When every active rule is one of them, as in
 `loam slop` with the resolving slop rules switched off
-(`slop-tautological-assertion`, `slop-undisposed-resource`,
+(`insecure-random`, `insecure-tls-callback`, `slop-tautological-assertion`, `slop-undisposed-resource`,
 `slop-assertion-free-test` and `slop-setstate-after-async-gap` read resolved
 elements, so a default `loam slop` resolves), the project is parsed instead of resolved (`--timing` then shows a
 `parse` phase instead of `resolve`). Suppressions and the suppression audit
@@ -229,6 +314,14 @@ even the LLM path is deterministic per code snapshot.
 loam is Zero-Config: without a `loam.yaml` it works out of the box. To customise,
 scaffold one with `loam init` (writes a commented `loam.yaml`, plus detected architecture layers, to the project
 root; it never overwrites an existing file).
+
+**Which directories are loaded.** `lib/`, `bin/`, `test/`, `integration_test/`
+and `tool/`. Flutter's `integration_test/` is treated exactly like `test/`: all
+rules run on it (so `slop-assertion-free-test` and `slop-tautological-assertion`
+see walkthrough and screenshot tests), and `ignore:` globs and rule toggles in
+`loam.yaml` apply to it unchanged. Findings in other paths keep their
+fingerprints, so existing baselines stay valid; only files under
+`integration_test/` can add new findings.
 
 **Discovery.** loam looks for `loam.yaml` by walking **up** from the analysed
 project root to — and including — the enclosing **git repository root** (the
@@ -284,6 +377,7 @@ dart pub global activate loam
 --timing              Print time per phase and per rule to stderr.
 --timeout <duration>  Abort a run that takes longer (default 10m; 0 = off). Exit 124.
 --no-update-check     Skip the update check and the automatic update for this run.
+--no-analyzer         Leave out the Dart SDK analyzer diagnostics (scan, gate, baseline, watch).
 --no-cache            Don't keep the analyzer's summary store in .dart_tool/loam/ (same results).
 --version             Print version, install channel and path, then exit.
 ```
@@ -367,7 +461,7 @@ loam baseline --prune                  # drop stale entries, take in nothing new
 ```
 
 `--prune` removes baseline entries whose Finding no longer occurs (the gate's
-"gefixt" count), always project-wide. It never adds Findings, keeps the file's
+"fixed" count), always project-wide. It never adds Findings, keeps the file's
 ruleset version and fingerprint scheme, rewrites `baseline.json` atomically and
 cannot be combined with `--write`/`--update` (exit `64`). Exit `66` when
 `baseline.json` is missing or unreadable (as in `loam gate`), otherwise `0`.
@@ -402,7 +496,7 @@ the `--timeout` limit (default 10 minutes), which is not a gate failure. See
 
 Prints a terse summary line:
 ```
-loam gate: N neu, M eingefroren, K gefixt — grün.
+loam gate: N new, M frozen, K fixed — green.
 ```
 
 In the human finding list each line carries a baseline column: `new` marks a
@@ -416,7 +510,7 @@ When new findings come from rules outside the active profile, a second line
 reports them as a hint (`loam gate: N Hinweise aus Rules außerhalb des Profils
 core …`); they do not count in `N neu`.
 
-**Stale baseline entries.** The `K gefixt` entries are stale: their Finding no
+**Stale baseline entries.** The `K fixed` entries are stale: their Finding no
 longer occurs, so the baseline would let it return unnoticed. Besides the count,
 the gate lists them per rule on stderr and points to `loam baseline --prune`.
 They only fail the gate in strict mode: `--strict-baseline` or
@@ -510,15 +604,34 @@ loam slop                          # analyse current directory
 loam slop /path/to/project         # positional project root
 loam slop -p /path/to/proj         # --project-root override
 loam slop --format json            # machine-readable output
+loam slop --llm                    # + llm-slop: write open requests to .loam/llm-requests.json
+loam slop --llm --answers a.json   # validate the agent's answers, store them in .loam/verdicts.json
+loam slop --llm --llm-command "<cmd>"  # opt-in headless: <cmd> answers each open request
 ```
+
+`--llm` adds the opt-in `llm-slop` rule. loam never calls a model (ADR-0009):
+candidates without a cached verdict are written to `.loam/llm-requests.json`
+(counted as `llm.openRequests` in the JSON report); the agent answers with
+`{"verdicts": {"<key>": {"score": 0.0-1.0, "label": "slop"|"ok"}}}` and
+`--answers <file>` validates the file as a whole (keys must match open
+requests, valid score and label) before storing it; invalid answers exit `64`
+and store nothing. Without `--llm` the run is unchanged and offline.
+
+`--llm-command "<cmd>"` (or `llm_command: "<cmd>"` in `loam.yaml`) is the
+opt-in headless mode: loam runs `<cmd>` once per open request through the
+shell, writes the prompt and the code to its stdin and expects one JSON
+verdict (`{"score": 0.0-1.0, "label": "slop"|"ok"}`) on stdout. Valid verdicts
+are cached; a request whose command exits non-zero, times out (2 min) or prints
+an invalid verdict stays open and is reported on stderr. There is no built-in
+provider and no default: without the option loam never starts a process.
 
 Exit code `1` when any slop Findings are present; `0` when clean.
 
 The `slop` category is run-isolated from drift and accessibility categories —
 `loam slop` only ever executes `slop`-category rules.
 
-`loam scan` includes slop rules **default-on**. Currently active slop rules: eleven —
-`hardcoded-secrets` (plaintext API keys, passwords and tokens in string literals), `slop-empty-catch` (empty and comment-only `catch` bodies that silently swallow
+`loam scan` includes slop rules **default-on**. Currently active slop rules: thirteen —
+`hardcoded-secrets` (plaintext API keys, passwords and tokens in string literals), `insecure-tls-callback` (an `HttpClient` that accepts every certificate, and plaintext `http://` URLs), `insecure-random` (`Random()` instead of `Random.secure()` for tokens, passwords and keys), `slop-empty-catch` (empty and comment-only `catch` bodies that silently swallow
 exceptions), `slop-unjustified-ignore` (`// ignore:` and `// ignore_for_file:`
 without a written justification), `slop-narrative-comment` (`//` comments that
 restate the declaration name or use a fixed narrative phrase, plus banner
@@ -532,7 +645,7 @@ whole body is `throw UnimplementedError()`), `slop-tautological-assertion`
 `slop-undisposed-resource` (controllers, timers and notifiers a `State` creates
 but never releases in `dispose()`), `slop-assertion-free-test` (`test`/`testWidgets`
 bodies that never assert anything), and `slop-setstate-after-async-gap`
-(`setState` after an `await` with no `mounted` check). Further slop rules (dead guards, …) are planned.
+(`setState` after an `await` or in a deferred callback with no `mounted` check). Further slop rules (dead guards, …) are planned.
 
 ### `loam a11y`
 
@@ -672,7 +785,22 @@ method with one parameter. A method that only shares the name (for example a
 positional `copyWith`) is still compared. The serialisers (`toString`, `toJson`,
 `toMap`, `fromJson`, `fromMap`) must also be plain field mapping: a body with a
 loop or a `switch` statement carries real logic and is compared as usual
-(collection `for`/`if` inside a literal is fine). Configure in `loam.yaml`:
+(collection `for`/`if` inside a literal is fine).
+
+On top, `code-duplicates` drops **Flutter widget boilerplate by information
+content**, in two deterministic stages. Stage 1 counts, over every candidate
+body of the scan, how many bodies use each token (corpus frequency); rare
+tokens carry much information, ubiquitous ones (`return`, `context`, `Text`)
+almost none. Stage 2 splits a body's information into Flutter framework
+vocabulary (identifiers resolved to `package:flutter` or `dart:ui`; SDK type
+names only in a body that also uses Flutter, so pure Dart code is never
+filtered) and domain vocabulary plus control flow (project members, SDK calls,
+`if`, `for`, operators); locals and parameters do not count. A cluster is
+dropped only when the domain share of *every* copy stays below
+`kMinDomainInformationShare` (0.2): text-style factories, controller set-up,
+list-tile, navigation and radio builders. A copy with its own logic stays
+reported, and kept clusters keep their fingerprints. The filter is off together
+with `boilerplate: false`. Configure in `loam.yaml`:
 
 ```yaml
 code_duplicates:
@@ -853,7 +981,8 @@ rules:
 
 - A disabled rule is **not run** at all (no findings, no gate cost).
 - Disabling a rule changes the `rulesetVersion` (the gate warns and suggests a
-  baseline refresh — Invariant 5).
+  baseline refresh — Invariant 5). So does any option that changes findings
+  (`source_dirs`, boilerplate, annotation and assertion lists, layers).
 - An unknown `ruleId` raises a clear error on startup (`ConfigLoadException`) —
   no silent typo pass-through.
 

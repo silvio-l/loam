@@ -10,7 +10,7 @@ import 'generated_file.dart';
 import 'rule.dart';
 
 /// Detects `// ignore:` and `// ignore_for_file:` directives that suppress an
-/// analyzer diagnostic without providing a justification (AI-slop, internal-notes).
+/// analyzer diagnostic without providing a justification (AI-slop).
 ///
 /// Rule ID: `slop-unjustified-ignore`
 ///

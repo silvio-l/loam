@@ -40,6 +40,7 @@ class Baseline {
     required this.rulesetVersion,
     required this.findings,
     this.fingerprintScheme = 1,
+    this.promptVersion,
   });
 
   /// Schema version for forward-compatibility (currently 1).
@@ -50,6 +51,11 @@ class Baseline {
 
   /// Ruleset identifier derived from the active rule set (e.g. `ruleset@<n>`).
   final String rulesetVersion;
+
+  /// Prompt version (`prompt@N`) of the LLM layer the baseline was written
+  /// with; `null` when the LLM rule was not active (field absent). Additive
+  /// top-level field, no schema bump (D8).
+  final String? promptVersion;
 
   /// Version of the fingerprint scheme the findings were recorded with.
   ///
@@ -64,3 +70,14 @@ class Baseline {
   /// Stably sorted findings (same order as [AnalysisRunner] output).
   final List<BaselineFinding> findings;
 }
+
+/// Whether the baseline's [baselinePromptVersion] differs from the
+/// [currentPromptVersion] of the run. Only meaningful when the LLM layer is
+/// active in this run (`currentPromptVersion != null`); without it the prompt
+/// version never matters, so the gate stays as it was.
+bool promptVersionDrifted(
+  String? baselinePromptVersion,
+  String? currentPromptVersion,
+) =>
+    currentPromptVersion != null &&
+    baselinePromptVersion != currentPromptVersion;

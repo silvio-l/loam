@@ -48,4 +48,4 @@ maintainer's branches.
 - [Conventional Commits](https://www.conventionalcommits.org/) — `feat:`, `fix:`,
   `chore:`, `docs:`, `ci:`, …
 - No AI co-author / `Co-Authored-By` trailers and no AI author/committer
-  identities — the maintainers' commit hook strips such trailers.
+  identities.

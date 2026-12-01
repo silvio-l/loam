@@ -115,7 +115,10 @@ import '../styles/how.css';
           <h3 id="compare-scan" class="h3"><code>loam scan</code></h3>
           <p class="body-copy">Runs every active Rule over the whole project and shows <em>all</em> Findings,
             whatever the Baseline says. Use it when you bring loam.dev into an existing
-            repo: see the full picture, fix what matters, then freeze the rest with <code>loam baseline --write</code>.</p>
+            repo: see the full picture, fix what matters, then freeze the rest with <code>loam baseline --write</code>.
+            The diagnostics of the Dart SDK analyzer join the report by default (marked <code>analyzer</code>);
+            <code>--no-analyzer</code> turns that off. Other tools join through a SARIF file listed under
+            <code>sources:</code> in <code>loam.yaml</code>, marked with the source's name.</p>
         </article>
 
         <article class="compare__item compare__item--gate rv" aria-labelledby="compare-gate">

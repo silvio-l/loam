@@ -1,7 +1,118 @@
 # Changelog
 
-## Unreleased
+## 0.1.17
 
+- **`loam slop --llm` with the opt-in rule `llm-slop`.** Functions and methods
+  with a body of six or more lines are judged through cached LLM verdicts in
+  `.loam/verdicts.json`. loam never calls a model: candidates without a
+  verdict are written to `.loam/llm-requests.json` (and counted as
+  `llm.openRequests` in the JSON report); the agent answers them and
+  `loam slop --llm --answers <file>` validates the answers (exit 64, nothing
+  stored on any invalid entry) and stores them. Without `--llm` nothing
+  changes: same findings, same `ruleset@…`, no files written.
+- **`--llm-command` answers LLM requests headless (opt-in).**
+  `loam slop --llm --llm-command "<cmd>"` (or `llm_command:` in `loam.yaml`)
+  starts the command once per open request, sends the prompt on stdin and
+  stores the validated JSON verdict. Invalid output or a non-zero exit keeps
+  the request open. Without the option no process is started.
+- **`llm-slop` in baseline and gate.** A baseline frozen with `--llm` records
+  the `prompt@` version. `gate` ignores frozen `llm-slop` entries when `--llm`
+  is off, and treats an entry whose code has no cached verdict as undecided
+  instead of fixed, so `--strict-baseline` and `baseline --prune` no longer
+  drop it. `baseline --update` without `--llm` keeps the frozen entries.
+- **Dart SDK analyzer diagnostics in `scan`, `gate`, `baseline` and `watch`.**
+  They run `dart analyze` by default and add its diagnostics (`analyzer/<code>`,
+  origin `analyzer`) to the report, the baseline and the ratchet. Duplicates and
+  diagnostics a loam rule already reports on the same line are dropped. Switch
+  off with `--no-analyzer` or `analyzer: false` in `loam.yaml`; a missing `dart`
+  only prints a hint. Existing baselines show the new findings until refreshed.
+- **External SARIF findings via `sources:` in `loam.yaml`.**
+  `sources: [{name: semgrep, sarif: build/semgrep.sarif}]` adds the findings of
+  a SARIF 2.1.0 file another tool wrote before the run (loam never starts the
+  tool). Rule IDs become `<name>/<ruleId>` and block in the `core` profile like
+  `analyzer/*`; a finding on the same file, line and rule as an earlier one is
+  dropped (loam first, then the analyzer, then the sources in file order).
+  A missing or broken file only warns; `baseline --write`/`--update`/`--prune`
+  then refuse, as they do when the analyzer step was skipped.
+- **`ruleset@` also covers finding-relevant config.** The hash now includes
+  `source_dirs`, `code_duplicates.boilerplate`/`boilerplate_methods`,
+  `unused_public_exports.annotations`,
+  `slop_assertion_free_test.assertion_functions`, `layers`/`boundaries`, the
+  analyzer switch and `sources:`, but only when they differ from the defaults.
+  Changing one makes existing baselines report "rulesetVersion differs" once;
+  `loam baseline --update` refreshes them. A project without such options
+  keeps its hash.
+- **`code-duplicates` skips Flutter widget boilerplate.** A duplicate cluster
+  is dropped only when every copy is mostly Flutter framework vocabulary
+  (decided deterministically on the element model). Pure Dart duplicates are
+  never filtered, kept clusters and their fingerprints are unchanged, and
+  `code_duplicates.boilerplate: false` switches the filter off.
+- **Agent skill for loam.dev.** `skill/` holds a Claude skill (also a Claude
+  Code plugin) that runs `loam scan`/`gate`/`baseline` with `--format json`,
+  checks the report and baseline schema versions and hands the agent only
+  non-baselined findings.
+- **Supply-chain hygiene I: three `pubspec.yaml` rules (strict profile).**
+  `dependency-no-constraint` reports a pub.dev dependency with no version
+  constraint or `any` (not `sdk:`, `path:`, `git:`, overrides or workspace
+  siblings). `dependency-git-unpinned` reports a `git:` dependency without a
+  commit SHA or tag `ref`. `dependency-insecure-source` reports a `hosted:` or
+  `git:` source on `http://` (localhost excepted, severity error). All three
+  run offline from a shared, defensive pubspec model, tolerate broken YAML and
+  use a fingerprint of section, package and kind.
+- **`app-lockfile-not-committed` (strict).** Reports an app (`publish_to: none`)
+  whose `pubspec.lock` is missing or not under version control (untracked or
+  ignored), decided offline with local git. Publishable packages and
+  `resolution: workspace` members are exempt.
+- **`dependency-overrides-in-published` (strict).** Reports each
+  `dependency_overrides` entry of a package that can be published (`publish_to`
+  not `none`); apps, workspace roots and `resolution: workspace` members are
+  exempt. One finding per entry with line and column.
+- **`slop-setstate-after-async-gap` also covers deferred callbacks.** It now
+  reports `setState` without a `mounted` check inside a closure passed to
+  `Future.delayed`, `addPostFrameCallback`, or to `Timer(…)`,
+  `Timer.periodic(…)` and `stream.listen(…)` (also `onError:`/`onDone:`) whose
+  timer or subscription is thrown away, so `dispose()` can never cancel it.
+  Kept timers and subscriptions and `addListener` callbacks stay unreported:
+  on two real Flutter apps they produced only false positives. The finding
+  message and remedy name the callback; existing fingerprints are unchanged.
+- **`integration_test/` is analysed.** Flutter integration tests are loaded
+  like `test/`, so test rules such as `slop-assertion-free-test` see
+  walkthrough and screenshot tests. All rules run there; `loam.yaml` excludes
+  apply unchanged; baselines for other paths stay valid. A baseline may report
+  new findings for `integration_test/` files until it is refreshed.
+- **Self-update checks release archives against pub.dev too.** A standalone
+  binary now only replaces itself when the downloaded archive matches both the
+  `.sha256` in the GitHub release and the checksum in `release_checksums.json`
+  inside the published pub.dev package. Someone who can only swap the GitHub
+  release assets can no longer push a forged binary through the updater; the
+  update is refused and nothing is replaced.
+- **New rule: `insecure-tls-callback`.** Reports code that switches off
+  transport security, on the resolved element model. An assignment to
+  `badCertificateCallback` of `dart:io`'s `HttpClient` (plain, in a cascade or
+  in an `HttpOverrides` override) whose function returns the literal `true` on
+  every path is an error: the client accepts any certificate. A plaintext
+  `http://` URL written as a literal into `Uri.parse`, `Uri.tryParse`,
+  `Uri.http` or `Uri(scheme: 'http')` is a warning. Callbacks that check the
+  host or pin the certificate, loopback hosts (`localhost`, `127.0.0.0/8`,
+  `::1`, `0.0.0.0`), the Android emulator host `10.0.2.2`, URLs with a
+  computed host or on port 0, a bypass inside `if (kDebugMode)`, test code and generated
+  files are not reported. Part of the `strict` profile; suppressible with
+  `// loam-ignore: insecure-tls-callback - <reason>` and baseline-able.
+- **New rule: `insecure-random`.** Reports a `dart:math` `Random()` (or
+  `Random(seed)`) whose value provably flows into a token, password, key,
+  nonce or salt in the same declaration: a variable, field, parameter, map
+  key or function result whose name ends in such a word (`authToken`,
+  `resetPassword`, `sessionKey`, `generateToken()`). The source is resolved
+  on the element model and the value is followed through local variables,
+  `StringBuffer`s, lists and closures. Without such a flow there is no
+  finding, so dice, shuffles, colours, jitter and animations stay silent, as
+  do a bare `token` or `key`, correlators such as `handleToken` or
+  `sessionId`, and test code. Part of the `strict` profile (warning);
+  suppressible with `// loam-ignore: insecure-random – <reason>` and
+  baseline-able.
+- **`--no-a11y` keeps the rest of `loam.yaml`.** Layers, boundaries, rule
+  options, `analyzer: false` and `sources:` were dropped when `--no-a11y` was
+  set; they now apply as configured.
 - **Developer guide: no dead link.** The rule profiles section linked an
   internal design note that is not published; the link is gone, the section
   still names `lib/src/rules/rule_profile.dart` as the one place of the
